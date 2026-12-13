@@ -440,6 +440,50 @@ case "$CMD" in
 esac
 EOF
 chmod 755 "$DNS_TEST_DIR/bin/uci"
+# The host has no jsonfilter, and the backend's sed fallback does not decode
+# JSON string escapes. The config tests below submit multi-line YAML, so use a
+# small jsonfilter stand-in backed by node.
+cat > "$DNS_TEST_DIR/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+EXPR=""
+FILE=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-e) shift; EXPR="${1:-}"; shift ;;
+		-i) shift; FILE="${1:-}"; shift ;;
+		-t) shift; EXPR="${1:-}"; shift ;;
+		*) shift ;;
+	esac
+done
+node -e '
+const fs = require("fs");
+let data;
+try {
+	data = JSON.parse(process.argv[1] || fs.readFileSync(0, "utf8"));
+}
+catch (e) {
+	process.exit(1);
+}
+const expr = process.argv[2] || "";
+if (expr === "@") {
+	process.stdout.write(JSON.stringify(data));
+	process.exit(0);
+}
+const value = expr.replace(/^@\./, "").split(".").reduce((o, k) => o == null ? undefined : o[k], data);
+if (value === undefined)
+	process.exit(1);
+process.stdout.write(typeof value === "string" ? value : JSON.stringify(value));
+' "$FILE" "$EXPR"
+EOF
+chmod 755 "$DNS_TEST_DIR/bin/jsonfilter"
+# service_running() falls back to pgrep when the init script is absent; the
+# status tests below need OxiDNS to look alive without a real service.
+cat > "$DNS_TEST_DIR/bin/pgrep" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "-x" ] && [ "${2:-}" = "oxidns" ] && exit 0
+exit 1
+EOF
+chmod 755 "$DNS_TEST_DIR/bin/pgrep"
 printf '%s\n' \
 	'search lan' \
 	'nameserver 223.5.5.5' \
@@ -499,6 +543,95 @@ oxidns.dns_integration.noresolv_set=0
 oxidns.dns_integration.noresolv_value=
 EOF
 dns_status_call | json_ok "v.ok === true && v.managed === true && v.forward === '127.0.0.1#5335' && v.forward_present === true && JSON.stringify(v.previous_servers) === '[\"1.1.1.1\",\"9.9.9.9\"]' && v.upstream_mode === 'managed' && v.can_disable === true"
+
+# 5. dnsmasq DNS is turned off (port 0): OxiDNS may own port 53, so dnsmasq
+# forwarding is not applicable and must not be offered.
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=0
+oxidns.main.config_path=/nonexistent/config.yaml
+EOF
+dns_status_call | json_ok "v.ok === true && v.supported === true && v.dnsmasq_port === '0' && v.dnsmasq_port_set === true && v.dnsmasq_dns_disabled === true && v.can_enable === false && v.message === 'dnsmasq DNS is disabled (port 0); system DNS integration is not applicable'"
+
+# 6. An explicit non-zero port is still dnsmasq providing DNS.
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=53
+oxidns.main.config_path=/nonexistent/config.yaml
+EOF
+dns_status_call | json_ok "v.ok === true && v.dnsmasq_port === '53' && v.dnsmasq_port_set === true && v.dnsmasq_dns_disabled === false && v.can_enable === false"
+
+# 7. OxiDNS on port 53 cannot be a dnsmasq forwarding target. Port 53 belongs
+# to dnsmasq, so forwarding would point dnsmasq at itself.
+DNS_TEST_CONFIG53="$DNS_TEST_DIR/config-53.yaml"
+printf '%s\n' \
+	'plugins:' \
+	'  - type: udp_server' \
+	'    args:' \
+	'      listen: :53' \
+	'  - type: tcp_server' \
+	'    args:' \
+	'      listen: :53' \
+	> "$DNS_TEST_CONFIG53"
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$DNS_TEST_CONFIG53
+EOF
+dns_status_call | json_ok "v.ok === true && v.target === '' && v.port === '' && v.can_enable === false && v.message === 'OxiDNS listens on port 53; dnsmasq forwarding only works with a dedicated port such as 5335.'"
+
+# 8. Saving a configuration that takes port 53 while dnsmasq still provides
+# DNS succeeds but carries a warning. With dnsmasq DNS disabled there is no
+# warning because the takeover is intentional.
+cat > "$DNS_TEST_DIR/bin/oxidns" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "check" ] && exit 0
+exit 1
+EOF
+chmod 755 "$DNS_TEST_DIR/bin/oxidns"
+DNS_TEST_JSON="$(node -e 'process.stdout.write(JSON.stringify({content:"plugins:\n  - type: udp_server\n    args:\n      listen: :53\n  - type: tcp_server\n    args:\n      listen: :53\n"}))')"
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=/nonexistent/config.yaml
+oxidns.main.working_dir=$DNS_TEST_DIR/work
+EOF
+printf '%s' "$DNS_TEST_JSON" |
+	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" OXIDNS_BIN="$DNS_TEST_DIR/bin/oxidns" \
+	root/usr/libexec/rpcd/luci.oxidns call config_validate |
+	json_ok "v.ok === true && typeof v.warning === 'string' && v.warning.includes('port 53')"
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=0
+oxidns.main.config_path=/nonexistent/config.yaml
+oxidns.main.working_dir=$DNS_TEST_DIR/work
+EOF
+printf '%s' "$DNS_TEST_JSON" |
+	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" OXIDNS_BIN="$DNS_TEST_DIR/bin/oxidns" \
+	root/usr/libexec/rpcd/luci.oxidns call config_validate |
+	json_ok "v.ok === true && !('warning' in v)"
+
+# 9. config_save and config_read carry the same warning, so the page can show
+# it on load as well as after a save.
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$DNS_TEST_DIR/saved.yaml
+oxidns.main.working_dir=$DNS_TEST_DIR/work
+EOF
+printf '%s' "$DNS_TEST_JSON" |
+	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" OXIDNS_BIN="$DNS_TEST_DIR/bin/oxidns" \
+	root/usr/libexec/rpcd/luci.oxidns call config_save |
+	json_ok "v.ok === true && typeof v.warning === 'string' && v.warning.includes('port 53')"
+PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" \
+	root/usr/libexec/rpcd/luci.oxidns call config_read |
+	json_ok "v.ok === true && typeof v.warning === 'string' && v.warning.includes('port 53') && v.content.includes('listen: :53')"
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=0
+oxidns.main.config_path=$DNS_TEST_DIR/saved.yaml
+oxidns.main.working_dir=$DNS_TEST_DIR/work
+EOF
+PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" \
+	root/usr/libexec/rpcd/luci.oxidns call config_read |
+	json_ok "v.ok === true && !('warning' in v)"
 rm -rf "$DNS_TEST_DIR"
 
 DIST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/luci-app-oxidns-dist.XXXXXX")"

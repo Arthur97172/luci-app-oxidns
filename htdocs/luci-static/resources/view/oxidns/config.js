@@ -210,6 +210,8 @@ function runConfigCall(label, call, args, onSuccess) {
 		if (onSuccess)
 			onSuccess(result);
 		setStatus(i18n.message(result) || _('Operation completed.'), false);
+		if (result.warning)
+			ui.addNotification(null, E('p', {}, i18n.translate(result.warning)), 'warning');
 		return result;
 	}).catch(function(err) {
 		ui.hideModal();
@@ -904,6 +906,9 @@ return view.extend({
 		var configMessage = readFailed
 			? (i18n.message(config) || _('Unable to load configuration.'))
 			: '';
+		var configWarning = !readFailed && config.warning
+			? i18n.translate(config.warning)
+			: '';
 
 		state.mtime = config.mtime || '';
 		state.raw = configContent;
@@ -937,6 +942,10 @@ return view.extend({
 					'class': 'alert-message warning',
 					'style': INLINE_ALERT_STYLE
 				}, configMessage) : '',
+				configWarning ? E('div', {
+					'class': 'alert-message warning',
+					'style': INLINE_ALERT_STYLE
+				}, configWarning) : '',
 				E('div', {
 					'id': 'oxidns-config-modes',
 					'class': 'cbi-button-row',

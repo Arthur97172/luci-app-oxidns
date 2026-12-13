@@ -1773,6 +1773,9 @@ msgstr ""
 msgid "Disable system DNS integration"
 msgstr ""
 
+msgid "Disabled (port 0)"
+msgstr ""
+
 msgid "Domain-specific upstreams"
 msgstr ""
 
@@ -1830,7 +1833,13 @@ msgstr ""
 msgid "OxiDNS has multiple UDP DNS listen addresses."
 msgstr ""
 
+msgid "OxiDNS is configured to listen on port 53, but dnsmasq still provides DNS. Disable dnsmasq's DNS function (port 0) before using port 53."
+msgstr ""
+
 msgid "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
+msgstr ""
+
+msgid "OxiDNS listens on port 53. dnsmasq forwarding only works with a dedicated port such as 5335."
 msgstr ""
 
 msgid "OxiDNS must expose an IPv4 DNS listen address."
@@ -1894,6 +1903,15 @@ msgid "While OxiDNS is stopped, LAN DNS resolution will fail. Disable system DNS
 msgstr ""
 
 msgid "dnsmasq"
+msgstr ""
+
+msgid "dnsmasq DNS is disabled (port 0). System DNS integration is not applicable."
+msgstr ""
+
+msgid "dnsmasq DNS is disabled (port 0). The forwarding entry has no effect."
+msgstr ""
+
+msgid "dnsmasq DNS port"
 msgstr ""
 
 msgid "dnsmasq could not be reloaded. The settings will apply the next time dnsmasq starts."

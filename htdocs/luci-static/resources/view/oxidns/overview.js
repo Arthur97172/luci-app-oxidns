@@ -399,6 +399,14 @@ function dnsmasqStatusBadge(state) {
 	return state.dnsmasq_running ? statusBadge(_('Running'), true) : statusBadge(_('Stopped'), false);
 }
 
+function dnsmasqPortText(state) {
+	if (!state || !state.supported)
+		return '-';
+	if (state.dnsmasq_dns_disabled)
+		return _('Disabled (port 0)');
+	return state.dnsmasq_port || '53';
+}
+
 function dnsIntegrationTargetText(state) {
 	if (!state || !state.target)
 		return '-';
@@ -467,6 +475,7 @@ function dnsIntegrationNote(state) {
 function dnsIntegrationRows(state) {
 	return [
 		renderRow(_('dnsmasq'), dnsmasqStatusBadge(state), 'oxidns-dnsmasq-status'),
+		renderRow(_('dnsmasq DNS port'), dnsmasqPortText(state), 'oxidns-dns-dnsmasq-port'),
 		renderRow(_('DNS integration'), dnsIntegrationBadge(state), 'oxidns-dns-integration-badge'),
 		renderRow(_('OxiDNS DNS listener'), dnsIntegrationTargetText(state), 'oxidns-dns-integration-target'),
 		renderRow(_('dnsmasq upstream'), dnsIntegrationUpstreamText(state), 'oxidns-dns-integration-upstream'),

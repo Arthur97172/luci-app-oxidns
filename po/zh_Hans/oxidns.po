@@ -1775,6 +1775,9 @@ msgstr "停用 dnsmasq 转发"
 msgid "Disable system DNS integration"
 msgstr "取消系统 DNS 接入"
 
+msgid "Disabled (port 0)"
+msgstr "已禁用（端口 0）"
+
 msgid "Domain-specific upstreams"
 msgstr "特定域名上游"
 
@@ -1832,8 +1835,14 @@ msgstr "OxiDNS 配置了多个 TCP DNS 监听地址。"
 msgid "OxiDNS has multiple UDP DNS listen addresses."
 msgstr "OxiDNS 配置了多个 UDP DNS 监听地址。"
 
+msgid "OxiDNS is configured to listen on port 53, but dnsmasq still provides DNS. Disable dnsmasq's DNS function (port 0) before using port 53."
+msgstr "OxiDNS 已配置为监听 53 端口，但 dnsmasq 仍在提供 DNS。请先将 dnsmasq 的 DNS 功能关闭（port 0），再使用 53 端口。"
+
 msgid "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
 msgstr "OxiDNS 未在配置的 DNS 端口上监听。请重启 OxiDNS 后重试。"
+
+msgid "OxiDNS listens on port 53. dnsmasq forwarding only works with a dedicated port such as 5335."
+msgstr "OxiDNS 监听 53 端口。dnsmasq 转发只能使用 5335 这类专用端口。"
 
 msgid "OxiDNS must expose an IPv4 DNS listen address."
 msgstr "OxiDNS 必须提供 IPv4 DNS 监听地址。"
@@ -1897,6 +1906,15 @@ msgstr "OxiDNS 停止时，局域网 DNS 解析将失败。取消系统 DNS 接�
 
 msgid "dnsmasq"
 msgstr "dnsmasq"
+
+msgid "dnsmasq DNS is disabled (port 0). System DNS integration is not applicable."
+msgstr "dnsmasq 的 DNS 功能已禁用（端口 0），系统 DNS 接入不适用。"
+
+msgid "dnsmasq DNS is disabled (port 0). The forwarding entry has no effect."
+msgstr "dnsmasq 的 DNS 功能已禁用（端口 0），转发条目不会生效。"
+
+msgid "dnsmasq DNS port"
+msgstr "dnsmasq DNS 端口"
 
 msgid "dnsmasq could not be reloaded. The settings will apply the next time dnsmasq starts."
 msgstr "无法重新加载 dnsmasq。设置将在 dnsmasq 下次启动时生效。"

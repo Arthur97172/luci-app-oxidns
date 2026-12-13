@@ -472,6 +472,24 @@ dnsmasq_noresolv_read() {
 	fi
 }
 
+# dnsmasq's `port` option defaults to 53 when unset. Setting it to 0 disables
+# dnsmasq's DNS function while DHCP keeps running, which is the deployment
+# where OxiDNS itself owns port 53.
+dnsmasq_port_read() {
+	DNSM_PORT=""
+	DNSM_PORT_SET=0
+	if command -v uci >/dev/null 2>&1; then
+		if DNSM_PORT="$(uci -q get 'dhcp.@dnsmasq[0].port' 2>/dev/null)"; then
+			DNSM_PORT_SET=1
+		else
+			DNSM_PORT=""
+		fi
+	fi
+	if [ -z "$DNSM_PORT" ]; then
+		DNSM_PORT="53"
+	fi
+}
+
 dnsmasq_resolvfile_option() {
 	uci -q get 'dhcp.@dnsmasq[0].resolvfile' 2>/dev/null || true
 }
@@ -606,8 +624,9 @@ dns_host_accepts() {
 	esac
 }
 
-config_dns_listeners() {
-	[ -r "$CONFIG_PATH" ] || return 1
+config_file_dns_listeners() {
+	DNS_LISTEN_FILE="$1"
+	[ -r "$DNS_LISTEN_FILE" ] || return 1
 	awk '
 		function clean(value,    v) {
 			v = value;
@@ -677,7 +696,11 @@ config_dns_listeners() {
 					print type "|" value;
 			}
 		}
-	' "$CONFIG_PATH"
+	' "$DNS_LISTEN_FILE"
+}
+
+config_dns_listeners() {
+	config_file_dns_listeners "$CONFIG_PATH"
 }
 
 dns_forward_target() {
@@ -752,6 +775,13 @@ EOF
 		DNS_TARGET_REASON="OxiDNS UDP and TCP DNS listeners must use the same port."
 		return 1
 	fi
+	# Port 53 is dnsmasq's own listener. Forwarding dnsmasq to an address on
+	# 53 either points it at itself or at a socket dnsmasq does not own, so
+	# this deployment must keep a dedicated OxiDNS port such as 5335.
+	if [ "$DNS_UDP_PORT" = "53" ]; then
+		DNS_TARGET_REASON="OxiDNS listens on port 53; dnsmasq forwarding only works with a dedicated port such as 5335."
+		return 1
+	fi
 
 	if dns_host_accepts "$DNS_UDP_KIND" "$DNS_UDP_HOST" "127.0.0.1" &&
 		dns_host_accepts "$DNS_TCP_KIND" "$DNS_TCP_HOST" "127.0.0.1"; then
@@ -773,6 +803,36 @@ EOF
 
 	DNS_TARGET_PORT="$DNS_UDP_PORT"
 	DNS_TARGET="$DNS_TARGET_HOST#$DNS_TARGET_PORT"
+	return 0
+}
+
+# True when the configuration file's UDP or TCP server listens on the port.
+config_listen_uses_port() {
+	DNS_LISTEN_FILE="$1"
+	DNS_LISTEN_PORT="$2"
+	DNS_LISTENERS="$(config_file_dns_listeners "$DNS_LISTEN_FILE" 2>/dev/null || true)"
+	[ -n "$DNS_LISTENERS" ] || return 1
+	while IFS='|' read -r DNS_TYPE DNS_VALUE; do
+		[ -n "$DNS_TYPE" ] || continue
+		dns_parse_listen "$DNS_VALUE" || continue
+		[ "$DNS_PARSE_PORT" = "$DNS_LISTEN_PORT" ] && return 0
+	done <<EOF
+$DNS_LISTENERS
+EOF
+	return 1
+}
+
+# Port 53 belongs to dnsmasq unless its DNS function is turned off. Warn
+# instead of rejecting the save: taking over port 53 is a documented advanced
+# deployment, but doing it while dnsmasq still owns the port cannot work.
+config_listen_port_warning() {
+	DNS_WARN_FILE="$1"
+	dnsmasq_available || return 0
+	dnsmasq_port_read
+	[ "$DNSM_PORT" = "0" ] && return 0
+	if config_listen_uses_port "$DNS_WARN_FILE" 53; then
+		printf '%s' "OxiDNS is configured to listen on port 53, but dnsmasq still provides DNS. Disable dnsmasq's DNS function (port 0) before using port 53."
+	fi
 	return 0
 }
 
@@ -925,8 +985,19 @@ emit_dns_integration_status() {
 	DNS_STATUS_AUTO_SOURCE=""
 	DNS_STATUS_AUTO_ACTIVE=0
 	DNS_STATUS_UPSTREAM_MODE="none"
+	DNS_STATUS_DNSMASQ_PORT=""
+	DNS_STATUS_DNSMASQ_PORT_SET=0
+	DNS_STATUS_DNSMASQ_DNS_DISABLED=0
 
-	if dnsmasq_available; then DNS_STATUS_SUPPORTED=1; fi
+	if dnsmasq_available; then
+		DNS_STATUS_SUPPORTED=1
+		dnsmasq_port_read
+		DNS_STATUS_DNSMASQ_PORT="$DNSM_PORT"
+		DNS_STATUS_DNSMASQ_PORT_SET="$DNSM_PORT_SET"
+		if [ "$DNSM_PORT" = "0" ]; then
+			DNS_STATUS_DNSMASQ_DNS_DISABLED=1
+		fi
+	fi
 	if service_running; then DNS_STATUS_SERVICE_RUNNING=1; fi
 	if dnsmasq_running; then DNS_STATUS_DNSMASQ_RUNNING=1; fi
 	if dns_integration_managed; then DNS_STATUS_MANAGED=1; fi
@@ -977,14 +1048,20 @@ emit_dns_integration_status() {
 		DNS_STATUS_CAN_DISABLE=1
 		if [ "$DNS_STATUS_FORWARD_PRESENT" != "1" ]; then
 			DNS_STATUS_WARNING="the saved dnsmasq forwarding entry is missing"
+		elif [ "$DNS_STATUS_DNSMASQ_DNS_DISABLED" = "1" ]; then
+			DNS_STATUS_WARNING="dnsmasq DNS is disabled (port 0); the forwarding entry has no effect"
 		elif [ -n "$DNS_STATUS_TARGET" ] &&
 			[ "$DNS_STATUS_TARGET" != "$DNS_STATUS_MANAGED_FORWARD" ]; then
 			DNS_STATUS_WARNING="the OxiDNS DNS listen address changed; disable and enable system DNS integration again"
+		elif [ -z "$DNS_STATUS_TARGET" ] && [ -n "$DNS_TARGET_REASON" ]; then
+			DNS_STATUS_WARNING="$DNS_TARGET_REASON"
 		elif [ "$DNS_STATUS_NO_RESOLV" != "1" ]; then
 			DNS_STATUS_WARNING="dnsmasq noresolv is no longer set"
 		elif [ "$DNS_STATUS_DNSMASQ_RUNNING" != "1" ]; then
 			DNS_STATUS_WARNING="dnsmasq is not running"
 		fi
+	elif [ "$DNS_STATUS_DNSMASQ_DNS_DISABLED" = "1" ]; then
+		DNS_STATUS_MESSAGE="dnsmasq DNS is disabled (port 0); system DNS integration is not applicable"
 	elif [ "$DNS_STATUS_SERVICE_RUNNING" != "1" ]; then
 		DNS_STATUS_MESSAGE="start OxiDNS before enabling system DNS integration"
 	elif [ -z "$DNS_STATUS_TARGET" ]; then
@@ -994,6 +1071,7 @@ emit_dns_integration_status() {
 	fi
 	if [ "$DNS_STATUS_MANAGED" != "1" ] &&
 		[ "$DNS_STATUS_SUPPORTED" = "1" ] &&
+		[ "$DNS_STATUS_DNSMASQ_DNS_DISABLED" != "1" ] &&
 		[ "$DNS_STATUS_TARGET_READY" = "1" ]; then
 		DNS_STATUS_CAN_ENABLE=1
 	fi
@@ -1003,6 +1081,12 @@ emit_dns_integration_status() {
 	json_bool "$DNS_STATUS_SUPPORTED"
 	printf ',"dnsmasq_running":'
 	json_bool "$DNS_STATUS_DNSMASQ_RUNNING"
+	printf ',"dnsmasq_port":'
+	json_string "$DNS_STATUS_DNSMASQ_PORT"
+	printf ',"dnsmasq_port_set":'
+	json_bool "$DNS_STATUS_DNSMASQ_PORT_SET"
+	printf ',"dnsmasq_dns_disabled":'
+	json_bool "$DNS_STATUS_DNSMASQ_DNS_DISABLED"
 	printf ',"service_running":'
 	json_bool "$DNS_STATUS_SERVICE_RUNNING"
 	printf ',"managed":'
@@ -1054,6 +1138,11 @@ emit_dns_integration_enable_locked() {
 	load_settings
 	if ! dnsmasq_available; then
 		json_error "dns_integration_unsupported" "dnsmasq is not available"
+		return 1
+	fi
+	dnsmasq_port_read
+	if [ "$DNSM_PORT" = "0" ]; then
+		json_error "dns_integration_dns_disabled" "dnsmasq DNS is disabled (port 0); system DNS integration is not applicable"
 		return 1
 	fi
 	if dns_integration_managed; then
@@ -1508,6 +1597,11 @@ emit_config_read() {
 	json_string "$(stat_mtime "$CONFIG_PATH")"
 	printf ',"content":'
 	json_file_string "$CONFIG_PATH"
+	CONFIG_WARNING="$(config_listen_port_warning "$CONFIG_PATH" || true)"
+	if [ -n "$CONFIG_WARNING" ]; then
+		printf ',"warning":'
+		json_string "$CONFIG_WARNING"
+	fi
 	printf '}\n'
 }
 
@@ -1951,9 +2045,14 @@ emit_config_validate() {
 		return 1
 	fi
 	if OUTPUT="$(validate_config_file "$TMP_FILE")"; then
+		CONFIG_WARNING="$(config_listen_port_warning "$TMP_FILE" || true)"
 		rm -f "$TMP_FILE"
 		printf '{"ok":true,"message":'
 		json_string "${OUTPUT:-configuration is valid}"
+		if [ -n "$CONFIG_WARNING" ]; then
+			printf ',"warning":'
+			json_string "$CONFIG_WARNING"
+		fi
 		printf '}\n'
 	else
 		rm -f "$TMP_FILE"
@@ -1986,6 +2085,7 @@ emit_config_save() {
 		json_error "config_invalid" "$OUTPUT"
 		return 1
 	fi
+	CONFIG_WARNING="$(config_listen_port_warning "$TMP_FILE" || true)"
 
 	mkdir -p "$(dirname "$CONFIG_PATH")"
 	if [ -e "$CONFIG_PATH" ]; then
@@ -2024,6 +2124,10 @@ emit_config_save() {
 	json_string "$RESTART_STATUS"
 	printf ',"message":'
 	json_string "$MESSAGE"
+	if [ -n "$CONFIG_WARNING" ]; then
+		printf ',"warning":'
+		json_string "$CONFIG_WARNING"
+	fi
 	printf '}\n'
 }
 
