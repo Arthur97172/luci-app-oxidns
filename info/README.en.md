@@ -948,7 +948,7 @@ Steps:
 
 5. Query the router address from a LAN client; the result should match a direct query to OxiDNS.
 
-After the takeover, the `System DNS integration` card on `Basic Information` reports `Direct takeover` and warns that `.lan` hostnames, DHCP lease names, and rebind protection no longer apply. Do not try to enable dnsmasq forwarding at that point.
+After the takeover, the `System DNS integration` card on `Basic Information` reports `Direct takeover` only when both UDP and TCP are confirmed listening on port 53, and warns that `.lan` hostnames, DHCP lease names, and rebind protection no longer apply. If the configuration is saved but not yet effective (not applied, the service is stopped, or the port is occupied), the card shows `Configured, not listening` and reports that LAN DNS is failing. Do not try to enable dnsmasq forwarding once the takeover is confirmed.
 
 Roll back:
 

@@ -1145,8 +1145,13 @@ function upstreamHostname(address) {
 	if (at !== -1)
 		authority = authority.slice(at + 1);
 
-	// Bracket addresses are IPv6 literals, never hostnames.
+	// Bracket addresses are IPv6 literals, never hostnames. The same applies
+	// to unbracketed IPv6 input, which is malformed but must not be reported
+	// as the hostname "2001" from "2001:db8::1".
 	if (authority.charAt(0) === '[')
+		return '';
+	if (authority.indexOf(':') !== -1 &&
+		authority.indexOf(':', authority.indexOf(':') + 1) !== -1)
 		return '';
 
 	var colon = authority.indexOf(':');

@@ -385,8 +385,19 @@ function dnsEffectiveUpstreams(state) {
 	return list;
 }
 
-function dnsDirectTakeover(state) {
-	return !!(state && state.supported && state.dnsmasq_dns_disabled && state.oxidns_listens_53);
+function dnsDirectTakeoverConfigured(state) {
+	return !!(state && state.supported && state.dnsmasq_dns_disabled && state.oxidns_configured_53);
+}
+
+/*
+ * oxidns_configured_53 reflects the saved YAML. Only claim a working takeover
+ * when the backend has also confirmed that both UDP and TCP are listening
+ * on the configured port 53 address; a saved-but-not-applied config, a
+ * stopped service, or a port conflict otherwise reads as success.
+ */
+function dnsDirectTakeoverActive(state) {
+	return dnsDirectTakeoverConfigured(state) &&
+		!!state.service_running && !!state.oxidns_53_listener_active;
 }
 
 function dnsIntegrationBadge(state) {
@@ -394,8 +405,10 @@ function dnsIntegrationBadge(state) {
 		return statusBadge(_('Unavailable'), false);
 	if (state.managed)
 		return statusBadge(_('Enabled'), true);
-	if (dnsDirectTakeover(state))
+	if (dnsDirectTakeoverActive(state))
 		return statusBadge(_('Direct takeover'), true);
+	if (dnsDirectTakeoverConfigured(state))
+		return statusBadge(_('Configured, not listening'), false);
 	return E('span', { 'class': 'label' }, _('Not enabled'));
 }
 
@@ -415,8 +428,10 @@ function dnsmasqPortText(state) {
 
 function dnsIntegrationTargetText(state) {
 	if (!state || !state.target) {
-		if (dnsDirectTakeover(state))
+		if (dnsDirectTakeoverActive(state))
 			return _('Port 53 (direct)');
+		if (dnsDirectTakeoverConfigured(state))
+			return _('Port 53 (direct, not listening)');
 		return '-';
 	}
 	if (state.listener_active)
@@ -475,10 +490,13 @@ function dnsIntegrationNote(state) {
 		return i18n.translate(state.warning);
 	if (state.managed)
 		return _('LAN DNS queries are forwarded to OxiDNS. Stopping OxiDNS will break DNS resolution for LAN clients.');
-	if (dnsDirectTakeover(state) && !state.service_running)
-		return _('OxiDNS listens on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing.');
-	if (dnsDirectTakeover(state))
+	if (dnsDirectTakeoverConfigured(state)) {
+		if (!state.service_running)
+			return _('OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing.');
+		if (!dnsDirectTakeoverActive(state))
+			return _('OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but it is not listening on port 53. LAN DNS resolution is failing; apply the saved configuration or check for a port conflict.');
 		return _('OxiDNS listens on port 53 with dnsmasq DNS disabled. LAN clients use OxiDNS directly; xxx.lan hostnames, DHCP lease names, and dnsmasq rebind protection no longer apply.');
+	}
 	if (state.message)
 		return i18n.translate(state.message);
 	return _('Optional feature: forward LAN DNS queries through OxiDNS. This is disabled by default and can be reverted here at any time.') + ' ' +

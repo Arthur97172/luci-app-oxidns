@@ -490,9 +490,17 @@ printf '%s\n' \
 	'nameserver 119.29.29.29' \
 	'nameserver 127.0.0.1' \
 	> "$DNS_TEST_RESOLV"
+# Keep listener detection deterministic instead of depending on the host's
+# /proc/net. Status tests that need a live listener write entries here.
+mkdir -p "$DNS_TEST_DIR/proc-net"
+: > "$DNS_TEST_DIR/proc-net/udp"
+: > "$DNS_TEST_DIR/proc-net/tcp"
+: > "$DNS_TEST_DIR/proc-net/udp6"
+: > "$DNS_TEST_DIR/proc-net/tcp6"
 dns_status_call() {
 	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" \
 		OXIDNS_RESOLV_CONF_D="$DNS_TEST_DIR/resolv.d" \
+		OXIDNS_PROC_NET_DIR="$DNS_TEST_DIR/proc-net" \
 		root/usr/libexec/rpcd/luci.oxidns call dns_integration_status
 }
 reset_dns_state() {
@@ -577,7 +585,7 @@ reset_dns_state <<EOF
 dhcp.@dnsmasq[0]=dnsmasq
 oxidns.main.config_path=$DNS_TEST_CONFIG53
 EOF
-dns_status_call | json_ok "v.ok === true && v.target === '' && v.port === '' && v.oxidns_listens_53 === true && v.can_enable === false && v.message === 'OxiDNS listens on port 53; dnsmasq forwarding only works with a dedicated port such as 5335.'"
+dns_status_call | json_ok "v.ok === true && v.target === '' && v.port === '' && v.oxidns_configured_53 === true && v.oxidns_53_listener_active === false && v.can_enable === false && v.message === 'OxiDNS listens on port 53; dnsmasq forwarding only works with a dedicated port such as 5335.'"
 
 # 7b. The same listener with dnsmasq DNS disabled is a direct port 53 takeover.
 reset_dns_state <<EOF
@@ -585,7 +593,77 @@ dhcp.@dnsmasq[0]=dnsmasq
 dhcp.@dnsmasq[0].port=0
 oxidns.main.config_path=$DNS_TEST_CONFIG53
 EOF
-dns_status_call | json_ok "v.ok === true && v.dnsmasq_dns_disabled === true && v.oxidns_listens_53 === true && v.target === '' && v.can_enable === false"
+dns_status_call | json_ok "v.ok === true && v.dnsmasq_dns_disabled === true && v.oxidns_configured_53 === true && v.oxidns_53_listener_active === false && v.target === '' && v.can_enable === false"
+
+# 7c. Port 53 needs both UDP and TCP on the same address; a single listener is
+# not a usable takeover.
+cat > "$DNS_TEST_DIR/config-53-udp-only.yaml" <<'EOF'
+plugins:
+  - type: udp_server
+    args:
+      listen: :53
+EOF
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$DNS_TEST_DIR/config-53-udp-only.yaml
+EOF
+dns_status_call | json_ok "v.ok === true && v.oxidns_configured_53 === false && v.oxidns_53_listener_active === false && v.target === ''"
+
+# 7d. UDP and TCP on different ports do not share a takeover address.
+cat > "$DNS_TEST_DIR/config-53-split.yaml" <<'EOF'
+plugins:
+  - type: udp_server
+    args:
+      listen: :53
+  - type: tcp_server
+    args:
+      listen: :5335
+EOF
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$DNS_TEST_DIR/config-53-split.yaml
+EOF
+dns_status_call | json_ok "v.ok === true && v.oxidns_configured_53 === false && v.oxidns_53_listener_active === false"
+
+# 7e. A loopback-only listener cannot serve LAN clients.
+cat > "$DNS_TEST_DIR/config-53-loopback.yaml" <<'EOF'
+plugins:
+  - type: udp_server
+    args:
+      listen: 127.0.0.1:53
+  - type: tcp_server
+    args:
+      listen: 127.0.0.1:53
+EOF
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$DNS_TEST_DIR/config-53-loopback.yaml
+EOF
+dns_status_call | json_ok "v.ok === true && v.oxidns_configured_53 === false && v.oxidns_53_listener_active === false"
+
+# 7f. The takeover is active only when both sockets are actually listening.
+printf '%s\n' \
+	'  sl  local_address rem_address   st' \
+	'   0: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 0 0 0' \
+	> "$DNS_TEST_DIR/proc-net/udp"
+printf '%s\n' \
+	'  sl  local_address rem_address   st' \
+	'   0: 00000000:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 0 0 0' \
+	> "$DNS_TEST_DIR/proc-net/tcp"
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=0
+oxidns.main.config_path=$DNS_TEST_CONFIG53
+EOF
+dns_status_call | json_ok "v.ok === true && v.oxidns_configured_53 === true && v.oxidns_53_listener_active === true"
+printf '%s\n' \
+	'  sl  local_address rem_address   st' \
+	'   0: 00000000:0035 00000000:0000 01 00000000:00000000 00:00000000 00000000 0 0 0 0 0' \
+	> "$DNS_TEST_DIR/proc-net/tcp"
+# 7g. A TCP socket that is not in LISTEN (0A) must not count as a takeover.
+dns_status_call | json_ok "v.ok === true && v.oxidns_configured_53 === true && v.oxidns_53_listener_active === false"
+: > "$DNS_TEST_DIR/proc-net/udp"
+: > "$DNS_TEST_DIR/proc-net/tcp"
 
 # 8. Saving a configuration that takes port 53 while dnsmasq still provides
 # DNS succeeds but carries a warning. With dnsmasq DNS disabled there is no

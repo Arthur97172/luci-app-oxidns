@@ -109,7 +109,8 @@ const BASE = {
 	dnsmasq_port: '53',
 	dnsmasq_port_set: true,
 	dnsmasq_dns_disabled: false,
-	oxidns_listens_53: false
+	oxidns_configured_53: false,
+	oxidns_53_listener_active: false
 };
 
 const CASES = [
@@ -180,7 +181,8 @@ const CASES = [
 		dns: Object.assign({}, BASE, {
 			dnsmasq_port: '0',
 			dnsmasq_dns_disabled: true,
-			oxidns_listens_53: true,
+			oxidns_configured_53: true,
+			oxidns_53_listener_active: true,
 			target: '',
 			port: '',
 			listener_active: false,
@@ -201,7 +203,7 @@ const CASES = [
 		dns: Object.assign({}, BASE, {
 			dnsmasq_port: '0',
 			dnsmasq_dns_disabled: true,
-			oxidns_listens_53: true,
+			oxidns_configured_53: true,
 			service_running: false,
 			target: '',
 			port: '',
@@ -209,7 +211,33 @@ const CASES = [
 			can_enable: false,
 			message: 'dnsmasq DNS is disabled (port 0); system DNS integration is not applicable'
 		}),
-		expect: ['All LAN DNS resolution is failing']
+		expect: [
+			'Configured, not listening',
+			'Port 53 (direct, not listening)',
+			'All LAN DNS resolution is failing'
+		],
+		forbid: ['LAN clients use OxiDNS directly']
+	},
+	{
+		name: 'OxiDNS configured for port 53 but not listening',
+		dns: Object.assign({}, BASE, {
+			dnsmasq_port: '0',
+			dnsmasq_dns_disabled: true,
+			oxidns_configured_53: true,
+			oxidns_53_listener_active: false,
+			target: '',
+			port: '',
+			listener_active: false,
+			can_enable: false,
+			message: 'dnsmasq DNS is disabled (port 0); system DNS integration is not applicable'
+		}),
+		expect: [
+			'Configured, not listening',
+			'Port 53 (direct, not listening)',
+			'not listening on port 53'
+		],
+		// Configuring port 53 is not proof that OxiDNS owns it.
+		forbid: ['LAN clients use OxiDNS directly']
 	}
 ];
 
@@ -329,6 +357,11 @@ const guidedCases = [
 	{
 		name: 'IP-literal DoT upstream needs no bootstrap',
 		doc: forwardDoc({ addr: 'tls://8.8.8.8' }),
+		expect: 0
+	},
+	{
+		name: 'unbracketed IPv6 upstream is not treated as a hostname',
+		doc: forwardDoc({ addr: 'tls://2001:db8::1' }),
 		expect: 0
 	},
 	{

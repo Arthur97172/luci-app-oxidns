@@ -1454,6 +1454,9 @@ msgstr ""
 msgid "Port 53 (direct)"
 msgstr ""
 
+msgid "Port 53 (direct, not listening)"
+msgstr ""
+
 msgid "Port override"
 msgstr ""
 
@@ -1485,6 +1488,9 @@ msgid "CORS allowed origins"
 msgstr ""
 
 msgid "Client CA certificate"
+msgstr ""
+
+msgid "Configured, not listening"
 msgstr ""
 
 msgid "Configured; leave empty to keep the current password"
@@ -1848,7 +1854,10 @@ msgstr ""
 msgid "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
 msgstr ""
 
-msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
+msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
+msgstr ""
+
+msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but it is not listening on port 53. LAN DNS resolution is failing; apply the saved configuration or check for a port conflict."
 msgstr ""
 
 msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled. LAN clients use OxiDNS directly; xxx.lan hostnames, DHCP lease names, and dnsmasq rebind protection no longer apply."

@@ -102,6 +102,40 @@ if (failures.length) {
 	process.exit(1);
 }
 NODE
+# LuCI's String.format substitutes placeholders in argument order, so a
+# translation that reorders %s/%d produces garbled text even though msgfmt
+# accepts it. Keep the sequences identical to the English msgid.
+node <<'NODE'
+const fs = require('fs');
+const content = fs.readFileSync('po/zh_Hans/oxidns.po', 'utf8');
+const entries = [];
+let msgid = null;
+
+for (const line of content.split('\n')) {
+	if (line.startsWith('msgid '))
+		msgid = JSON.parse(line.slice(6));
+	else if (line.startsWith('msgstr ') && msgid !== null) {
+		if (msgid)
+			entries.push([ msgid, JSON.parse(line.slice(7)) ]);
+		msgid = null;
+	}
+}
+
+const placeholders = /%[sdj]/g;
+const failures = [];
+for (const [ id, str ] of entries) {
+	const expected = id.match(placeholders) || [];
+	const actual = str.match(placeholders) || [];
+
+	if (expected.join(' ') !== actual.join(' '))
+		failures.push(`placeholder order differs:\n  msgid:  ${id}\n  msgstr: ${str}`);
+}
+
+if (failures.length) {
+	console.error(failures.join('\n\n'));
+	process.exit(1);
+}
+NODE
 for script in scripts/po2lmo.mjs scripts/strip-tar-eof.mjs scripts/write-apk-data-tar.mjs scripts/write-ar-archive.mjs scripts/view-check.mjs; do
 	node --check "$script"
 done

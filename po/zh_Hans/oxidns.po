@@ -443,10 +443,10 @@ msgid "Status Overview"
 msgstr "状态概览"
 
 msgid "Step %d of the sequence plugin %s references the missing plugin %s."
-msgstr "sequence 插件 %s 的第 %d 步引用了不存在的插件 %s。"
+msgstr "第 %d 步（sequence 插件 %s）引用了不存在的插件 %s。"
 
 msgid "The matches of step %d of the sequence plugin %s reference the missing plugin %s."
-msgstr "sequence 插件 %s 的第 %d 步 matches 引用了不存在的插件 %s。"
+msgstr "第 %d 步（sequence 插件 %s）的 matches 引用了不存在的插件 %s。"
 
 msgid "Stop"
 msgstr "停止"
@@ -611,7 +611,7 @@ msgid "Unpack core archive"
 msgstr "解压内核压缩包"
 
 msgid "Upstream %d of the forward plugin %s uses the hostname %s without a Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving that hostname can loop back to OxiDNS."
-msgstr "转发插件 %s 的第 %d 个上游使用域名 %s，但未设置拨号地址或引导服务器。当 dnsmasq 将查询转发给 OxiDNS 时，解析该域名可能回到 OxiDNS 自身。"
+msgstr "第 %d 个上游（转发插件 %s）使用域名 %s，但未设置直连地址或引导服务器。当 dnsmasq 将查询转发给 OxiDNS 时，解析该域名可能回到 OxiDNS 自身。"
 
 msgid "Upstream address"
 msgstr "上游地址"
@@ -1456,6 +1456,9 @@ msgstr "选项"
 msgid "Port 53 (direct)"
 msgstr "端口 53（直接）"
 
+msgid "Port 53 (direct, not listening)"
+msgstr "端口 53（直接，未监听）"
+
 msgid "Port override"
 msgstr "端口覆盖"
 
@@ -1488,6 +1491,9 @@ msgstr "CORS 允许的来源"
 
 msgid "Client CA certificate"
 msgstr "客户端 CA 证书"
+
+msgid "Configured, not listening"
+msgstr "已配置但未监听"
 
 msgid "Configured; leave empty to keep the current password"
 msgstr "已设置；留空则保留当前密码"
@@ -1850,8 +1856,11 @@ msgstr "OxiDNS 已配置为监听 53 端口，但 dnsmasq 仍在提供 DNS。请
 msgid "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
 msgstr "OxiDNS 未在配置的 DNS 端口上监听。请重启 OxiDNS 后重试。"
 
-msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
-msgstr "OxiDNS 正在监听 53 端口且 dnsmasq 的 DNS 功能已关闭，但 OxiDNS 已停止运行，局域网 DNS 解析全部失败。"
+msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
+msgstr "OxiDNS 已配置为监听 53 端口且 dnsmasq 的 DNS 功能已关闭，但 OxiDNS 已停止运行，局域网 DNS 解析全部失败。"
+
+msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but it is not listening on port 53. LAN DNS resolution is failing; apply the saved configuration or check for a port conflict."
+msgstr "OxiDNS 已配置为监听 53 端口且 dnsmasq 的 DNS 功能已关闭，但当前没有在 53 端口监听，局域网 DNS 解析失败。请应用保存的配置或检查端口占用。"
 
 msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled. LAN clients use OxiDNS directly; xxx.lan hostnames, DHCP lease names, and dnsmasq rebind protection no longer apply."
 msgstr "OxiDNS 正在监听 53 端口且 dnsmasq 的 DNS 功能已关闭。局域网客户端直接使用 OxiDNS；xxx.lan 主机名、DHCP 租约名和 dnsmasq 的 rebind 保护不再生效。"
@@ -2089,7 +2098,7 @@ msgid "This configuration loads plugins from included files, so they cannot be c
 msgstr "当前配置通过 include 引入外部插件，无法在这里创建。请在这些文件或高级模式中添加入口 sequence 和服务端插件。"
 
 msgid "This upstream uses a hostname. Set Dial address or Bootstrap server in Options so OxiDNS does not have to resolve it through itself."
-msgstr "该上游使用域名。请在“选项”中填写拨号地址或引导服务器，避免 OxiDNS 通过自身解析该域名。"
+msgstr "该上游使用域名。请在“选项”中填写直连地址或引导服务器，避免 OxiDNS 通过自身解析该域名。"
 
 msgid "A new sequence named %s will be created."
 msgstr "将创建名为 %s 的新 sequence。"
