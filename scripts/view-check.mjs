@@ -21,11 +21,17 @@ String.prototype.format = function () {
 };
 
 function element(tag, attrs, children) {
-	return {
+	const node = {
 		tag: tag,
 		attrs: attrs || {},
 		children: children === undefined ? [] : [].concat(children)
 	};
+
+	node.setAttribute = (name, value) => {
+		node.attrs[name] = value;
+	};
+
+	return node;
 }
 
 function textOf(node) {
@@ -99,7 +105,11 @@ const BASE = {
 	noresolv: '',
 	noresolv_set: false,
 	message: '',
-	warning: ''
+	warning: '',
+	dnsmasq_port: '53',
+	dnsmasq_port_set: true,
+	dnsmasq_dns_disabled: false,
+	oxidns_listens_53: false
 };
 
 const CASES = [
@@ -164,6 +174,42 @@ const CASES = [
 		expect: ['Unavailable', 'dnsmasq is not available'],
 		// The failing card must not claim an upstream it could not read.
 		forbid: ['223.5.5.5']
+	},
+	{
+		name: 'OxiDNS serves port 53 with dnsmasq DNS disabled',
+		dns: Object.assign({}, BASE, {
+			dnsmasq_port: '0',
+			dnsmasq_dns_disabled: true,
+			oxidns_listens_53: true,
+			target: '',
+			port: '',
+			listener_active: false,
+			can_enable: false,
+			message: 'dnsmasq DNS is disabled (port 0); system DNS integration is not applicable'
+		}),
+		expect: [
+			'Direct takeover',
+			'Port 53 (direct)',
+			'LAN clients use OxiDNS directly',
+			'DHCP lease names'
+		],
+		// The specific takeover state must replace the generic "not applicable" text.
+		forbid: ['Not enabled', 'system DNS integration is not applicable']
+	},
+	{
+		name: 'OxiDNS stopped while owning port 53',
+		dns: Object.assign({}, BASE, {
+			dnsmasq_port: '0',
+			dnsmasq_dns_disabled: true,
+			oxidns_listens_53: true,
+			service_running: false,
+			target: '',
+			port: '',
+			listener_active: false,
+			can_enable: false,
+			message: 'dnsmasq DNS is disabled (port 0); system DNS integration is not applicable'
+		}),
+		expect: ['All LAN DNS resolution is failing']
 	}
 ];
 
@@ -190,9 +236,127 @@ for (const testCase of CASES) {
 	}
 }
 
+/*
+ * Normal mode warns about hostname-based encrypted upstreams that carry
+ * neither a Dial address nor a Bootstrap server. Build the smallest document
+ * shape the warning helper reads instead of pulling in the YAML parser.
+ */
+function mapNode(values) {
+	return {
+		get: (key) => values[key]
+	};
+}
+
+function seqNode(items) {
+	return { items: items };
+}
+
+function makeDoc(data) {
+	function wrap(value) {
+		if (Array.isArray(value))
+			return seqNode(value.map(wrap));
+		if (value && typeof value === 'object')
+			return mapNode(Object.fromEntries(
+				Object.entries(value).map(([ key, child ]) => [ key, wrap(child) ])));
+		return value;
+	}
+
+	return {
+		getIn: (path) => {
+			let current = data;
+
+			for (const key of path) {
+				if (current == null)
+					return undefined;
+				current = current[key];
+			}
+
+			return current === undefined ? undefined : wrap(current);
+		}
+	};
+}
+
+function loadGuided() {
+	const source = fs.readFileSync('htdocs/luci-static/resources/view/oxidns/config-guided.js', 'utf8');
+	const factory = new Function(
+		'baseclass', 'ui', 'adfilter', '_', 'E', 'document', 'window',
+		source);
+
+	return factory(
+		{ extend: (object) => object },
+		{},
+		{},
+		stubs._,
+		element,
+		{ querySelectorAll: () => [] },
+		{});
+}
+
+function guidedWarnings(guided, data) {
+	return guided.warnings(makeDoc(data));
+}
+
+function forwardDoc(upstream) {
+	return {
+		plugins: [
+			{
+				type: 'forward',
+				tag: 'forward_main',
+				args: { upstreams: [ upstream ] }
+			}
+		]
+	};
+}
+
+const guided = loadGuided();
+const guidedCases = [
+	{
+		name: 'hostname DoH upstream without bootstrap or dial address',
+		doc: forwardDoc({ addr: 'https://dns.google/dns-query' }),
+		expect: 1,
+		needle: 'dns.google'
+	},
+	{
+		name: 'hostname DoT upstream with a bootstrap server',
+		doc: forwardDoc({ addr: 'tls://dns.google:853', bootstrap: '223.5.5.5:53' }),
+		expect: 0
+	},
+	{
+		name: 'hostname DoH upstream with a dial address',
+		doc: forwardDoc({ addr: 'https://dns.google/dns-query', dial_addr: '8.8.8.8' }),
+		expect: 0
+	},
+	{
+		name: 'IP-literal DoT upstream needs no bootstrap',
+		doc: forwardDoc({ addr: 'tls://8.8.8.8' }),
+		expect: 0
+	},
+	{
+		name: 'plain UDP upstream needs no bootstrap',
+		doc: forwardDoc({ addr: '223.5.5.5' }),
+		expect: 0
+	}
+];
+
+for (const testCase of guidedCases) {
+	let warnings;
+	try {
+		warnings = guidedWarnings(guided, testCase.doc);
+	}
+	catch (error) {
+		failures.push(`${testCase.name}: ${error.message}`);
+		continue;
+	}
+
+	if (warnings.length !== testCase.expect)
+		failures.push(`${testCase.name}: expected ${testCase.expect} warning(s), got ${warnings.length}: ${JSON.stringify(warnings)}`);
+	else if (testCase.needle && !warnings.join(' ').includes(testCase.needle))
+		failures.push(`${testCase.name}: missing ${JSON.stringify(testCase.needle)} in ${JSON.stringify(warnings)}`);
+}
+
 if (failures.length) {
 	console.error(failures.join('\n'));
 	process.exit(1);
 }
 
-console.log(`DNS card render checks passed (${CASES.length} cases)`);
+console.log(`DNS card render checks passed (${CASES.length + guidedCases.length} cases)`);

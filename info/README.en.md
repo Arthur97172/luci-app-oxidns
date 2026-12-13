@@ -685,7 +685,7 @@ This section never modifies the configuration. Use Advanced Mode or the WebUI pl
 3. Click `Save and Apply`.
 4. Test with `nslookup -po=<port> example.com 127.0.0.1` or the matching address.
 
-To use port 53, stop whatever else occupies it (usually dnsmasq's DNS function). The recommended setup keeps dnsmasq and forwards to port 5335; see [4.9 Forward Through dnsmasq (Recommended)](#49-forward-through-dnsmasq-recommended).
+To use port 53, stop whatever else occupies it (usually dnsmasq's DNS function). The recommended setup keeps dnsmasq and forwards to port 5335; see [4.9 Forward Through dnsmasq (Recommended)](#49-forward-through-dnsmasq-recommended). To have OxiDNS take over port 53 directly, see [4.10 Take Over Port 53 Directly](#410-take-over-port-53-directly).
 
 ### 4.4 Enable Caching
 
@@ -909,9 +909,64 @@ uci commit dhcp
 
 Note: `delete dhcp.@dnsmasq[0].server` removes every `server` entry, including `/domain/...` domain-specific upstreams. If you have any, record them with `uci show dhcp.@dnsmasq[0]` first and add them back after rolling back. The one-click `System DNS integration` disable removes only its own entry and restores the pre-enable upstreams automatically, leaving domain-specific upstreams untouched.
 
-If OxiDNS needs to apply per-client policies based on the source address, it can listen on port 53 instead: run `uci set dhcp.@dnsmasq[0].port='0'` to turn off dnsmasq's DNS function (DHCP keeps working), make sure DHCP still advertises the router as DNS, then change both `listen` values above to `":53"`. The trade-offs are that `xxx.lan` hostnames, DHCP lease names and dnsmasq's rebind protection no longer apply, and IPv6 clients require OxiDNS to listen on IPv6 as well, for example `"[::]:53"`.
+If OxiDNS needs to apply per-client policies based on the source address, it can take over port 53 directly. That changes dnsmasq's DNS role; see [4.10 Take Over Port 53 Directly](#410-take-over-port-53-directly) for the trade-offs and steps.
 
 Either way, never expose port 53 or 5335 to the WAN, or the router becomes an open resolver.
+
+### 4.10 Take Over Port 53 Directly
+
+`System DNS integration` does not take over port 53; dnsmasq remains the LAN DNS entry point. Let OxiDNS bind port 53 directly only when it must apply per-client policies based on the source address (for example with the `client_ip` matcher), or when dnsmasq should not be part of the DNS path at all.
+
+This is not another switch for `Enable dnsmasq forwarding`; the two deployments are mutually exclusive, and LuCI does not change this for you. Before starting, confirm that:
+
+- you accept that dnsmasq's DNS function will be off, so `xxx.lan` hostnames, DHCP lease names, and dnsmasq's rebind protection no longer apply;
+- stopping OxiDNS makes all LAN DNS resolution fail, with no automatic bypass;
+- the router already blocks WAN access to port 53;
+- no other program such as AdGuard Home, OpenClash, or MosDNS occupies port 53;
+- IPv6 clients are covered by an OxiDNS listener on `[::]:53` if needed.
+
+Steps:
+
+1. In `DNS Configuration -> Normal Mode`, change both the UDP and TCP `Listen` values under `Listen Addresses` to `:53` (or a specific address), then click `Save` (do not click `Save and Apply` yet). dnsmasq still owns 53, so the save succeeds with a warning on the configuration page, and the running OxiDNS keeps using its old port.
+2. Turn off dnsmasq's DNS function (DHCP keeps working) and reload:
+
+   ```sh
+   uci set dhcp.@dnsmasq[0].port='0'
+   uci commit dhcp
+   /etc/init.d/dnsmasq restart
+   ```
+
+   LAN DNS stops working from this step until OxiDNS starts on port 53.
+3. Make sure DHCP still advertises the router as DNS (the `6` option in `dhcp.lan.dhcp_option`, or the OpenWrt default).
+4. Restart OxiDNS and confirm that OxiDNS owns port 53:
+
+   ```sh
+   /etc/init.d/oxidns restart
+   netstat -lnup | grep ':53 '
+   nslookup www.baidu.com 127.0.0.1
+   ```
+
+5. Query the router address from a LAN client; the result should match a direct query to OxiDNS.
+
+After the takeover, the `System DNS integration` card on `Basic Information` reports `Direct takeover` and warns that `.lan` hostnames, DHCP lease names, and rebind protection no longer apply. Do not try to enable dnsmasq forwarding at that point.
+
+Roll back:
+
+1. Change both `Listen` values back to `:5335` and click `Save and Apply` so OxiDNS releases port 53.
+2. Restore the dnsmasq DNS port and reload:
+
+   ```sh
+   uci -q delete dhcp.@dnsmasq[0].port
+   uci commit dhcp
+   /etc/init.d/dnsmasq restart
+   ```
+
+   If dnsmasq used a non-default port before the takeover, restore it with `uci set dhcp.@dnsmasq[0].port='<old value>'`.
+
+Notes:
+
+- If OxiDNS listens on 53 while dnsmasq still occupies it, the configuration page warns and the service cannot bind the port;
+- Never expose port 53 to the WAN, or the router becomes an open resolver.
 
 ---
 

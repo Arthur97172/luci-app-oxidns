@@ -82,7 +82,7 @@ make package/luci-app-oxidns/compile V=s
 - `基本信息` 的 WebUI 入口要求 WebUI 文件已安装、服务正在运行且 HTTP 监听地址可访问；只监听 `127.0.0.1` / `::1` 时需要本机访问或 SSH 隧道。
 - `系统 DNS 接入` 要求 OxiDNS 已启动，UDP 与 TCP 监听使用同一个端口并共享可达的 IPv4 地址；只监听 IPv6、端口不一致或没有共同可达的 IPv4 地址时，“启用 dnsmasq 转发”按钮不可用。
 - 启用 `系统 DNS 接入` 后，停止 OxiDNS 会导致局域网 DNS 解析失败（fail-closed），不会自动绕过 OxiDNS；需重新启动 OxiDNS 或停用转发。
-- `系统 DNS 接入` 不接管 53 端口；dnsmasq 继续监听 53 并提供 DHCP、本地域名和租约解析。需要 OxiDNS 直接监听 53 时属于另一种部署方式，代价和步骤见详细文档。
+- `系统 DNS 接入` 不接管 53 端口；dnsmasq 继续监听 53 并提供 DHCP、本地域名和租约解析。需要 OxiDNS 直接监听 53 时属于另一种部署方式，代价和步骤见 [4.10 直接接管 53 端口](info/README.md#410-直接接管-53-端口)。
 
 ## 私有仓库与下载
 

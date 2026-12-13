@@ -1124,6 +1124,78 @@ function upstreamFieldPath(index, position, key) {
 	return [ 'plugins', index, 'args', 'upstreams', position, key ];
 }
 
+var ENCRYPTED_UPSTREAM_SCHEMES = { tls: true, https: true, quic: true, h3: true };
+
+/*
+ * Return the hostname of an encrypted upstream address, or an empty string
+ * for plain upstreams, IP literals, and malformed values. Hostname-based
+ * DoT/DoH/DoQ upstreams need a bootstrap resolver when OxiDNS is also the
+ * system resolver: resolving the upstream name through OxiDNS recurses.
+ */
+function upstreamHostname(address) {
+	var value = text(address).trim();
+	var match = value.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]+)/);
+
+	if (!match || !ENCRYPTED_UPSTREAM_SCHEMES[match[1].toLowerCase()])
+		return '';
+
+	var authority = match[2];
+	var at = authority.lastIndexOf('@');
+
+	if (at !== -1)
+		authority = authority.slice(at + 1);
+
+	// Bracket addresses are IPv6 literals, never hostnames.
+	if (authority.charAt(0) === '[')
+		return '';
+
+	var colon = authority.indexOf(':');
+	var host = colon === -1 ? authority : authority.slice(0, colon);
+
+	if (!host || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host))
+		return '';
+
+	return host;
+}
+
+function upstreamNeedsBootstrap(doc, index, position) {
+	var base = [ 'plugins', index, 'args', 'upstreams', position ];
+
+	if (!upstreamHostname(doc.getIn(base.concat([ 'addr' ]))))
+		return false;
+
+	return !text(doc.getIn(base.concat([ 'dial_addr' ]))) &&
+		!text(doc.getIn(base.concat([ 'bootstrap' ])));
+}
+
+/*
+ * Hostname-based encrypted upstreams without a bootstrap resolver still work
+ * when the system resolver is independent of OxiDNS, so this is a warning and
+ * must not block saving.
+ */
+function upstreamWarnings(doc) {
+	var warnings = [];
+
+	pluginItems(doc).forEach(function(item, index) {
+		if (pluginType(item) !== 'forward')
+			return;
+
+		var tag = pluginTag(item, index);
+
+		arrayItems(doc, [ 'plugins', index, 'args', 'upstreams' ]).forEach(function(upstream, position) {
+			var host = upstreamHostname(doc.getIn([ 'plugins', index, 'args', 'upstreams', position, 'addr' ]));
+
+			if (!host || !upstreamNeedsBootstrap(doc, index, position))
+				return;
+
+			warnings.push(_('Upstream %d of the forward plugin %s uses the hostname %s without a Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving that hostname can loop back to OxiDNS.')
+				.format(position + 1, tag, host));
+		});
+	});
+
+	return warnings;
+}
+
 function upstreamFieldId(index, position, key) {
 	return 'oxidns-cfg-upstream-%d-%d-%s'.format(index, position, key);
 }
@@ -1346,6 +1418,25 @@ function upstreamSection(doc, bindings, options) {
 						doc.deleteIn([ 'plugins', index, 'args', 'upstreams', position ]);
 					}, options)
 				])));
+
+			if (upstreamNeedsBootstrap(doc, index, position)) {
+				rows.push(E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left oxidns-guided-label', 'style': 'width: 240px' }, ''),
+					E('div', { 'class': 'td left' }, E('div', { 'class': 'cbi-value-description' }, [
+						_('This upstream uses a hostname. Set Dial address or Bootstrap server in Options so OxiDNS does not have to resolve it through itself.'),
+						' ',
+						E('button', {
+							'class': 'btn cbi-button cbi-button-neutral',
+							'type': 'button',
+							'click': function(ev) {
+								ev.preventDefault();
+								if (toggle.getAttribute('aria-expanded') !== 'true')
+									toggle.click();
+							}
+						}, _('Options'))
+					]))
+				]));
+			}
 
 			advancedRows.forEach(function(advancedRow) {
 				rows.push(advancedRow);
@@ -2851,6 +2942,7 @@ return baseclass.extend({
 
 	apply: applyBindings,
 	validate: validateConfig,
+	warnings: upstreamWarnings,
 	isReadOnly: function(doc) {
 		return !!(doc && hasAnchorsOrAliases(doc.contents));
 	}

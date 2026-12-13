@@ -82,7 +82,7 @@ The artifacts appear under `bin/packages/<arch>/`: a 24.10 build tree produces `
 - The WebUI entry on `Basic Information` requires installed WebUI files, a running service, and a reachable HTTP listen address; with `127.0.0.1` / `::1`, use local access or an SSH tunnel.
 - `System DNS integration` requires OxiDNS to be running, with UDP and TCP listeners on the same port that share a reachable IPv4 address; the `Enable dnsmasq forwarding` button stays unavailable with IPv6-only listeners, mismatched ports, or no shared reachable IPv4 address.
 - Once `System DNS integration` is enabled, stopping OxiDNS makes LAN DNS resolution fail (fail-closed) instead of bypassing OxiDNS automatically; start OxiDNS again or disable the integration.
-- `System DNS integration` does not take over port 53; dnsmasq keeps listening on 53 and continues to provide DHCP, local names, and lease resolution. Having OxiDNS bind port 53 directly is a different deployment, and the detailed guide covers its trade-offs and steps.
+- `System DNS integration` does not take over port 53; dnsmasq keeps listening on 53 and continues to provide DHCP, local names, and lease resolution. Having OxiDNS bind port 53 directly is a different deployment; see [4.10 Take Over Port 53 Directly](info/README.en.md#410-take-over-port-53-directly) for the trade-offs and steps.
 
 ## Private Repositories And Downloads
 

@@ -610,6 +610,9 @@ msgstr "正在校验配置..."
 msgid "Unpack core archive"
 msgstr "解压内核压缩包"
 
+msgid "Upstream %d of the forward plugin %s uses the hostname %s without a Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving that hostname can loop back to OxiDNS."
+msgstr "转发插件 %s 的第 %d 个上游使用域名 %s，但未设置拨号地址或引导服务器。当 dnsmasq 将查询转发给 OxiDNS 时，解析该域名可能回到 OxiDNS 自身。"
+
 msgid "Upstream address"
 msgstr "上游地址"
 
@@ -1450,6 +1453,9 @@ msgstr "最小连接数"
 msgid "Options"
 msgstr "选项"
 
+msgid "Port 53 (direct)"
+msgstr "端口 53（直接）"
+
 msgid "Port override"
 msgstr "端口覆盖"
 
@@ -1766,6 +1772,9 @@ msgstr "DNS 接入操作失败。"
 msgid "DNS integration was disabled, but the saved state could not be cleared. Try disabling again."
 msgstr "DNS 接入已取消，但无法清除保存的状态。请再次尝试取消接入。"
 
+msgid "Direct takeover"
+msgstr "直接接管"
+
 msgid "Disable"
 msgstr "禁用"
 
@@ -1840,6 +1849,12 @@ msgstr "OxiDNS 已配置为监听 53 端口，但 dnsmasq 仍在提供 DNS。请
 
 msgid "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
 msgstr "OxiDNS 未在配置的 DNS 端口上监听。请重启 OxiDNS 后重试。"
+
+msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
+msgstr "OxiDNS 正在监听 53 端口且 dnsmasq 的 DNS 功能已关闭，但 OxiDNS 已停止运行，局域网 DNS 解析全部失败。"
+
+msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled. LAN clients use OxiDNS directly; xxx.lan hostnames, DHCP lease names, and dnsmasq rebind protection no longer apply."
+msgstr "OxiDNS 正在监听 53 端口且 dnsmasq 的 DNS 功能已关闭。局域网客户端直接使用 OxiDNS；xxx.lan 主机名、DHCP 租约名和 dnsmasq 的 rebind 保护不再生效。"
 
 msgid "OxiDNS listens on port 53. dnsmasq forwarding only works with a dedicated port such as 5335."
 msgstr "OxiDNS 监听 53 端口。dnsmasq 转发只能使用 5335 这类专用端口。"
@@ -2072,6 +2087,9 @@ msgstr "当前配置没有引用 sequence 的服务端插件，因此还不能�
 
 msgid "This configuration loads plugins from included files, so they cannot be created here. Add the entry sequence and server plugins in those files or in Advanced Mode."
 msgstr "当前配置通过 include 引入外部插件，无法在这里创建。请在这些文件或高级模式中添加入口 sequence 和服务端插件。"
+
+msgid "This upstream uses a hostname. Set Dial address or Bootstrap server in Options so OxiDNS does not have to resolve it through itself."
+msgstr "该上游使用域名。请在“选项”中填写拨号地址或引导服务器，避免 OxiDNS 通过自身解析该域名。"
 
 msgid "A new sequence named %s will be created."
 msgstr "将创建名为 %s 的新 sequence。"

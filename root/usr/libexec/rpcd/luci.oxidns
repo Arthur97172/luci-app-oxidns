@@ -988,6 +988,7 @@ emit_dns_integration_status() {
 	DNS_STATUS_DNSMASQ_PORT=""
 	DNS_STATUS_DNSMASQ_PORT_SET=0
 	DNS_STATUS_DNSMASQ_DNS_DISABLED=0
+	DNS_STATUS_LISTEN_53=0
 
 	if dnsmasq_available; then
 		DNS_STATUS_SUPPORTED=1
@@ -997,6 +998,9 @@ emit_dns_integration_status() {
 		if [ "$DNSM_PORT" = "0" ]; then
 			DNS_STATUS_DNSMASQ_DNS_DISABLED=1
 		fi
+	fi
+	if config_listen_uses_port "$CONFIG_PATH" 53; then
+		DNS_STATUS_LISTEN_53=1
 	fi
 	if service_running; then DNS_STATUS_SERVICE_RUNNING=1; fi
 	if dnsmasq_running; then DNS_STATUS_DNSMASQ_RUNNING=1; fi
@@ -1087,6 +1091,8 @@ emit_dns_integration_status() {
 	json_bool "$DNS_STATUS_DNSMASQ_PORT_SET"
 	printf ',"dnsmasq_dns_disabled":'
 	json_bool "$DNS_STATUS_DNSMASQ_DNS_DISABLED"
+	printf ',"oxidns_listens_53":'
+	json_bool "$DNS_STATUS_LISTEN_53"
 	printf ',"service_running":'
 	json_bool "$DNS_STATUS_SERVICE_RUNNING"
 	printf ',"managed":'

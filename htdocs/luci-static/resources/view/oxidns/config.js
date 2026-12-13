@@ -196,6 +196,25 @@ function guidedProblems() {
 	return problems;
 }
 
+function guidedWarnings() {
+	if (state.mode !== 'guided' || !state.doc || state.readOnly)
+		return [];
+
+	guidedApply();
+
+	var warnings = typeof guided.warnings === 'function'
+		? guided.warnings(state.doc, { 'schema': state.schema })
+		: [];
+
+	return Array.isArray(warnings) ? warnings : [];
+}
+
+function notifyGuidedWarnings() {
+	guidedWarnings().forEach(function(warning) {
+		ui.addNotification(null, E('p', {}, warning), 'warning');
+	});
+}
+
 function runConfigCall(label, call, args, onSuccess) {
 	ui.showModal(_('OxiDNS'), [
 		E('p', {}, label)
@@ -231,6 +250,8 @@ function validateYaml() {
 	if (guidedProblems().length)
 		return Promise.resolve();
 
+	notifyGuidedWarnings();
+
 	return runConfigCall(_('Validating configuration...'), callConfigValidate, [
 		content
 	]);
@@ -246,6 +267,8 @@ function saveYaml(restart) {
 
 	if (guidedProblems().length)
 		return Promise.resolve();
+
+	notifyGuidedWarnings();
 
 	/*
 	 * Apply must restart even when the content matches the last saved file.

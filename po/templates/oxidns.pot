@@ -608,6 +608,9 @@ msgstr ""
 msgid "Unpack core archive"
 msgstr ""
 
+msgid "Upstream %d of the forward plugin %s uses the hostname %s without a Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving that hostname can loop back to OxiDNS."
+msgstr ""
+
 msgid "Upstream address"
 msgstr ""
 
@@ -1448,6 +1451,9 @@ msgstr ""
 msgid "Options"
 msgstr ""
 
+msgid "Port 53 (direct)"
+msgstr ""
+
 msgid "Port override"
 msgstr ""
 
@@ -1764,6 +1770,9 @@ msgstr ""
 msgid "DNS integration was disabled, but the saved state could not be cleared. Try disabling again."
 msgstr ""
 
+msgid "Direct takeover"
+msgstr ""
+
 msgid "Disable"
 msgstr ""
 
@@ -1837,6 +1846,12 @@ msgid "OxiDNS is configured to listen on port 53, but dnsmasq still provides DNS
 msgstr ""
 
 msgid "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
+msgstr ""
+
+msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
+msgstr ""
+
+msgid "OxiDNS listens on port 53 with dnsmasq DNS disabled. LAN clients use OxiDNS directly; xxx.lan hostnames, DHCP lease names, and dnsmasq rebind protection no longer apply."
 msgstr ""
 
 msgid "OxiDNS listens on port 53. dnsmasq forwarding only works with a dedicated port such as 5335."
@@ -2069,6 +2084,9 @@ msgid "This configuration has no server plugin that references a sequence, so it
 msgstr ""
 
 msgid "This configuration loads plugins from included files, so they cannot be created here. Add the entry sequence and server plugins in those files or in Advanced Mode."
+msgstr ""
+
+msgid "This upstream uses a hostname. Set Dial address or Bootstrap server in Options so OxiDNS does not have to resolve it through itself."
 msgstr ""
 
 msgid "A new sequence named %s will be created."

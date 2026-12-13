@@ -686,7 +686,7 @@ plugins:
 3. 点击 `保存并应用`。
 4. 用 `nslookup -po=<端口> example.com 127.0.0.1`（或对应地址）验证。
 
-如果把端口改为 53，需要先停止占用 53 的 dnsmasq DNS 功能；推荐保留 dnsmasq 并让它转发到 5335，具体见 [4.9 用 dnsmasq 转发（推荐）](#49-用-dnsmasq-转发推荐)。
+如果把端口改为 53，需要先停止占用 53 的 dnsmasq DNS 功能；推荐保留 dnsmasq 并让它转发到 5335，具体见 [4.9 用 dnsmasq 转发（推荐）](#49-用-dnsmasq-转发推荐)；如果确实要让 OxiDNS 直接接管 53，见 [4.10 直接接管 53 端口](#410-直接接管-53-端口)。
 
 ### 4.4 启用缓存
 
@@ -910,9 +910,64 @@ uci commit dhcp
 
 注意：`delete dhcp.@dnsmasq[0].server` 会删除全部 `server` 条目，包括 `/domain/...` 形式的特定域名上游；如果存在这类上游，请先用 `uci show dhcp.@dnsmasq[0]` 记录，回滚后重新添加。`系统 DNS 接入` 的一键停用只删除它自己添加的条目，并自动恢复启用前的上游，不会影响特定域名上游。
 
-如果 OxiDNS 需要按客户端源地址做策略，也可以让它直接监听 53 端口：先执行 `uci set dhcp.@dnsmasq[0].port='0'` 关闭 dnsmasq 的 DNS 功能（DHCP 不受影响），并确认 DHCP 仍下发本机地址作为 DNS，再把上面两个 `listen` 改为 `":53"`。代价是 `xxx.lan` 主机名、DHCP 租约名和 dnsmasq 的 rebind 保护不再生效；IPv6 客户端还需要 OxiDNS 同时监听 IPv6，例如 `"[::]:53"`。
+如果 OxiDNS 需要按客户端源地址做策略，可以让它直接接管 53 端口。这会改变 dnsmasq 的 DNS 职责，代价和步骤见 [4.10 直接接管 53 端口](#410-直接接管-53-端口)。
 
 无论哪种方式，都不要把 53 或 5335 端口暴露到 WAN，否则路由器会成为开放解析器。
+
+### 4.10 直接接管 53 端口
+
+`系统 DNS 接入` 不接管 53 端口，dnsmasq 仍然是局域网 DNS 的入口。只有在 OxiDNS 需要按客户端源地址做策略（例如使用 `client_ip` matcher），或不希望 dnsmasq 参与 DNS 路径时，才考虑让 OxiDNS 直接监听 53。
+
+这不是“启用 dnsmasq 转发”的另一种开关，而是与它互斥的部署方式，LuCI 不会一键修改。操作前请确认：
+
+- dnsmasq 的 DNS 功能会被关闭，`xxx.lan` 主机名、DHCP 租约名和 dnsmasq 的 rebind 保护不再生效；
+- OxiDNS 停止运行时，局域网 DNS 会全部失败，没有自动绕过；
+- 路由器已经阻止 WAN 侧访问 53 端口；
+- 没有 AdGuard Home、OpenClash、MosDNS 等其它程序同时占用 53；
+- 需要 IPv6 时，OxiDNS 同时监听 `[::]:53`。
+
+步骤：
+
+1. 在 `DNS配置 -> 普通模式` 的 `Listen Addresses` 中，把 UDP 和 TCP 的 `Listen` 都改为 `:53`（或需要的具体地址），点击 `保存`（先不要点 `保存并应用`）。此时 dnsmasq 仍占用 53，保存会成功，但配置页会给出警告；运行中的 OxiDNS 继续使用旧端口。
+2. 关闭 dnsmasq 的 DNS 功能（DHCP 不受影响）并重载：
+
+   ```sh
+   uci set dhcp.@dnsmasq[0].port='0'
+   uci commit dhcp
+   /etc/init.d/dnsmasq restart
+   ```
+
+   从这一步到 OxiDNS 在 53 上启动之前，局域网 DNS 会中断。
+3. 确认 DHCP 仍下发本机地址作为 DNS（`dhcp.lan.dhcp_option` 的 `6` 选项，或 OpenWrt 的默认行为）。
+4. 重启 OxiDNS，并确认 53 端口由 OxiDNS 持有：
+
+   ```sh
+   /etc/init.d/oxidns restart
+   netstat -lnup | grep ':53 '
+   nslookup www.baidu.com 127.0.0.1
+   ```
+
+5. 在局域网客户端上直接查询路由器地址，结果应与直连 OxiDNS 一致。
+
+接管后，`基本信息` 的 `系统 DNS 接入` 卡片会把接入状态显示为“直接接管”，并提示 `.lan` 主机名、DHCP 租约名和 rebind 保护不再生效。此时不要再尝试启用 dnsmasq 转发。
+
+回退：
+
+1. 把两个 `Listen` 改回 `:5335` 并点击 `保存并应用`，让 OxiDNS 释放 53 端口。
+2. 恢复 dnsmasq 的 DNS 端口并重载：
+
+   ```sh
+   uci -q delete dhcp.@dnsmasq[0].port
+   uci commit dhcp
+   /etc/init.d/dnsmasq restart
+   ```
+
+   如果接管前 dnsmasq 使用非默认端口，请用 `uci set dhcp.@dnsmasq[0].port='<原值>'` 恢复原值。
+
+注意：
+
+- OxiDNS 监听 53 但 dnsmasq 仍占用 53 时，配置页会给出警告，服务实际无法绑定该端口；
+- 不要把 53 暴露到 WAN，否则路由器会成为开放解析器。
 
 ---
 

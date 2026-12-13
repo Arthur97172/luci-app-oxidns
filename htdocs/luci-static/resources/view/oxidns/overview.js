@@ -385,11 +385,17 @@ function dnsEffectiveUpstreams(state) {
 	return list;
 }
 
+function dnsDirectTakeover(state) {
+	return !!(state && state.supported && state.dnsmasq_dns_disabled && state.oxidns_listens_53);
+}
+
 function dnsIntegrationBadge(state) {
 	if (!state || state.ok === false || !state.supported)
 		return statusBadge(_('Unavailable'), false);
 	if (state.managed)
 		return statusBadge(_('Enabled'), true);
+	if (dnsDirectTakeover(state))
+		return statusBadge(_('Direct takeover'), true);
 	return E('span', { 'class': 'label' }, _('Not enabled'));
 }
 
@@ -408,8 +414,11 @@ function dnsmasqPortText(state) {
 }
 
 function dnsIntegrationTargetText(state) {
-	if (!state || !state.target)
+	if (!state || !state.target) {
+		if (dnsDirectTakeover(state))
+			return _('Port 53 (direct)');
 		return '-';
+	}
 	if (state.listener_active)
 		return state.target;
 	return _('%s (not listening)').format(state.target);
@@ -466,6 +475,10 @@ function dnsIntegrationNote(state) {
 		return i18n.translate(state.warning);
 	if (state.managed)
 		return _('LAN DNS queries are forwarded to OxiDNS. Stopping OxiDNS will break DNS resolution for LAN clients.');
+	if (dnsDirectTakeover(state) && !state.service_running)
+		return _('OxiDNS listens on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing.');
+	if (dnsDirectTakeover(state))
+		return _('OxiDNS listens on port 53 with dnsmasq DNS disabled. LAN clients use OxiDNS directly; xxx.lan hostnames, DHCP lease names, and dnsmasq rebind protection no longer apply.');
 	if (state.message)
 		return i18n.translate(state.message);
 	return _('Optional feature: forward LAN DNS queries through OxiDNS. This is disabled by default and can be reverted here at any time.') + ' ' +

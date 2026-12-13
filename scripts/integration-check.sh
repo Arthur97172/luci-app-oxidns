@@ -577,7 +577,15 @@ reset_dns_state <<EOF
 dhcp.@dnsmasq[0]=dnsmasq
 oxidns.main.config_path=$DNS_TEST_CONFIG53
 EOF
-dns_status_call | json_ok "v.ok === true && v.target === '' && v.port === '' && v.can_enable === false && v.message === 'OxiDNS listens on port 53; dnsmasq forwarding only works with a dedicated port such as 5335.'"
+dns_status_call | json_ok "v.ok === true && v.target === '' && v.port === '' && v.oxidns_listens_53 === true && v.can_enable === false && v.message === 'OxiDNS listens on port 53; dnsmasq forwarding only works with a dedicated port such as 5335.'"
+
+# 7b. The same listener with dnsmasq DNS disabled is a direct port 53 takeover.
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=0
+oxidns.main.config_path=$DNS_TEST_CONFIG53
+EOF
+dns_status_call | json_ok "v.ok === true && v.dnsmasq_dns_disabled === true && v.oxidns_listens_53 === true && v.target === '' && v.can_enable === false"
 
 # 8. Saving a configuration that takes port 53 while dnsmasq still provides
 # DNS succeeds but carries a warning. With dnsmasq DNS disabled there is no
