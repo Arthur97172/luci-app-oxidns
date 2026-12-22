@@ -1091,4 +1091,24 @@ tar_has_member "$DIST_DIR/luci-i18n-oxidns-zh-cn_0.1.0-r1_all.apk" usr/lib/lua/l
 tar_has_member "$DIST_DIR/luci-i18n-oxidns-zh-cn_0.1.0-r1_all.apk" .post-install
 tar_has_member "$DIST_DIR/luci-i18n-oxidns-zh-cn_0.1.0-r1_all.apk" .post-upgrade
 
+# Uninstalling the app must delete its UCI config and log out LuCI sessions.
+# Upgrade scripts must leave the config alone.
+tar -xOf "$DIST_DIR/luci-app-oxidns_0.1.0-r1_all.ipk" control.tar.gz > "$DIST_DIR/ipk-control.tar.gz"
+tar -xOzf "$DIST_DIR/ipk-control.tar.gz" ./postrm > "$DIST_DIR/ipk-postrm"
+tar -xOzf "$DIST_DIR/ipk-control.tar.gz" ./postinst > "$DIST_DIR/ipk-postinst"
+tar -xOzf "$DIST_DIR/luci-app-oxidns_0.1.0-r1_all.apk" .post-deinstall > "$DIST_DIR/apk-post-deinstall"
+tar -xOzf "$DIST_DIR/luci-app-oxidns_0.1.0-r1_all.apk" .post-install > "$DIST_DIR/apk-post-install"
+for script in "$DIST_DIR/ipk-postrm" "$DIST_DIR/apk-post-deinstall"; do
+	grep -Fq 'rm -f /etc/config/oxidns' "$script"
+	grep -Fq 'rm -rf /tmp/luci-sessions/*' "$script"
+	grep -Fq '/etc/init.d/rpcd restart' "$script"
+done
+! grep -Fq '/etc/config/oxidns' "$DIST_DIR/ipk-postinst"
+! grep -Fq '/etc/config/oxidns' "$DIST_DIR/apk-post-install"
+awk '/^define Package\/luci-app-oxidns\/postrm$/{f=1;next} f&&/^endef$/{exit} f' Makefile > "$DIST_DIR/makefile-postrm"
+grep -Fq 'rm -f /etc/config/oxidns' "$DIST_DIR/makefile-postrm"
+grep -Fq 'rm -rf /tmp/luci-sessions/*' "$DIST_DIR/makefile-postrm"
+awk '/^define Package\/luci-app-oxidns\/postinst$/{f=1;next} f&&/^endef$/{exit} f' Makefile > "$DIST_DIR/makefile-postinst"
+! grep -Fq '/etc/config/oxidns' "$DIST_DIR/makefile-postinst"
+
 rm -rf "$DIST_DIR"

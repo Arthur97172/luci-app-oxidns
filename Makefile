@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-oxidns
-PKG_VERSION:=1.6.2
+PKG_VERSION:=1.6.3
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-or-later
@@ -30,8 +30,17 @@ endef
 define Package/luci-app-oxidns/postrm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT:-}" ] && exit 0
+case "$${1:-}" in
+	upgrade) exit 0 ;;
+esac
+rm -f /etc/config/oxidns 2>/dev/null || true
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+rm -rf /tmp/luci-sessions/* /var/run/rpcd/sessions/* /tmp/run/rpcd/sessions/* 2>/dev/null || true
+rm -f /www/luci-static/resources/view/oxidns/core.js 2>/dev/null || true
+if [ -d /www/luci-static/resources/view/oxidns ]; then
+	find /www/luci-static/resources/view/oxidns -type f -name '*.js' -exec touch {} + 2>/dev/null || true
+fi
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi

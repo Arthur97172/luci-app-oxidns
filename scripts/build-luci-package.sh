@@ -121,6 +121,30 @@ EOF
 	chmod 755 "$out"
 }
 
+write_postrm_script() {
+	out="$1"
+	cat > "$out" <<'EOF'
+#!/bin/sh
+[ -n "${IPKG_INSTROOT:-}" ] && exit 0
+case "${1:-}" in
+	upgrade) exit 0 ;;
+esac
+rm -f /etc/config/oxidns 2>/dev/null || true
+rm -f /tmp/luci-indexcache* 2>/dev/null || true
+rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+rm -rf /tmp/luci-sessions/* /var/run/rpcd/sessions/* /tmp/run/rpcd/sessions/* 2>/dev/null || true
+rm -f /www/luci-static/resources/view/oxidns/core.js 2>/dev/null || true
+if [ -d /www/luci-static/resources/view/oxidns ]; then
+	find /www/luci-static/resources/view/oxidns -type f -name '*.js' -exec touch {} + 2>/dev/null || true
+fi
+if [ -x /etc/init.d/rpcd ]; then
+	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+fi
+exit 0
+EOF
+	chmod 755 "$out"
+}
+
 write_i18n_postinst_script() {
 	out="$1"
 	cat > "$out" <<'EOF'
@@ -173,7 +197,7 @@ if [ -f "$DATA_DIR/etc/init.d/oxidns" ]; then
 	chmod 755 "$DATA_DIR/etc/init.d/oxidns"
 fi
 write_rpcd_restart_script "$CONTROL_DIR/postinst"
-write_rpcd_restart_script "$CONTROL_DIR/postrm"
+write_postrm_script "$CONTROL_DIR/postrm"
 
 printf '2.0\n' > "$TMP_DIR/debian-binary"
 tar_create_gz "$TMP_DIR/control.tar.gz" -C "$CONTROL_DIR" .
@@ -199,7 +223,7 @@ depend = ca-bundle
 EOF
 write_rpcd_restart_script "$APK_CONTROL_DIR/.post-install"
 cp "$APK_CONTROL_DIR/.post-install" "$APK_CONTROL_DIR/.post-upgrade"
-cp "$APK_CONTROL_DIR/.post-install" "$APK_CONTROL_DIR/.post-deinstall"
+write_postrm_script "$APK_CONTROL_DIR/.post-deinstall"
 
 create_apk "$OUT_DIR/${PKG_FILE_BASE}.apk" "$APK_CONTROL_DIR" "$DATA_DIR"
 
