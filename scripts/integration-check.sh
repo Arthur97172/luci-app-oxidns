@@ -137,6 +137,119 @@ version_is_newer v1.7.0 v1.7.0-rc1
 ! version_is_newer v1.7.0-rc1 v1.7.0
 version_is_newer 1.7.0+build 1.6.1
 ! version_is_newer dev 1.6.1
+# Pre-release identifiers compare by numeric segments, so rc.10 is newer than
+# rc.9 and a numeric identifier sorts below an alphanumeric one.
+version_is_newer 1.7.0-rc.10 1.7.0-rc.9
+! version_is_newer 1.7.0-rc.9 1.7.0-rc.10
+! version_is_newer 1.7.0-rc.2 1.7.0-rc.10
+version_is_newer 1.7.0-rc.10.1 1.7.0-rc.10
+! version_is_newer 1.7.0-rc.10 1.7.0-rc.10.1
+version_is_newer 1.7.0-rc.beta 1.7.0-rc.1
+! version_is_newer 1.7.0-rc.1 1.7.0-rc.beta
+
+# Release assets must be selected by name and read from that same asset. A
+# binding missing an optional field must not shift the rows of the other
+# fields, which used to make the installer download another asset.
+ASSET_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-asset-test.XXXXXX")"
+cat > "$ASSET_TEST_DIR/jsonfilter" <<'EOF'
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const args = process.argv.slice(2);
+let expr = '';
+let file = '';
+for (let i = 0; i < args.length; i++) {
+	if (args[i] === '-e')
+		expr = args[++i];
+	else if (args[i] === '-i')
+		file = args[++i];
+	else if (args[i] === '-t')
+		expr = args[++i];
+}
+let doc;
+try {
+	doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+catch (error) {
+	process.exit(1);
+}
+function emit(value) {
+	if (value === undefined || value === null)
+		return;
+	process.stdout.write((typeof value === 'string' ? value : JSON.stringify(value)) + '\n');
+}
+let match = expr.match(/^@\.assets\[\*\]\.(.+)$/);
+if (match) {
+	// Real jsonfilter emits nothing for an element that lacks the field.
+	if (Array.isArray(doc.assets)) {
+		for (const asset of doc.assets) {
+			if (asset && typeof asset === 'object' && match[1] in asset)
+				emit(asset[match[1]]);
+		}
+	}
+	process.exit(0);
+}
+match = expr.match(/^@\.assets\[(\d+)\]\.(.+)$/);
+if (match) {
+	const asset = Array.isArray(doc.assets) ? doc.assets[Number(match[1])] : undefined;
+	if (!asset || !(match[2] in asset))
+		process.exit(1);
+	emit(asset[match[2]]);
+	process.exit(0);
+}
+const value = expr.replace(/^@\.?/, '').split('.').reduce(
+	(current, key) => (current && typeof current === 'object') ? current[key] : undefined,
+	doc);
+if (value === undefined)
+	process.exit(1);
+emit(value);
+EOF
+chmod 755 "$ASSET_TEST_DIR/jsonfilter"
+cat > "$ASSET_TEST_DIR/release.json" <<'EOF'
+{
+  "tag_name": "v1.2.3",
+  "assets": [
+    {"name": "oxidns-a.tar.gz", "browser_download_url": "https://example.invalid/a", "size": 10},
+    {"name": "oxidns-b.tar.gz", "browser_download_url": "https://example.invalid/b", "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 20},
+    {"name": "oxidns-c.tar.gz", "browser_download_url": "https://example.invalid/c", "size": 30}
+  ]
+}
+EOF
+eval "$(sed -n '/^select_release_asset()/,/^}/p' root/usr/libexec/rpcd/luci.oxidns)"
+TMP_ROOT="$ASSET_TEST_DIR/tmp"
+mkdir -p "$TMP_ROOT"
+PATH="$ASSET_TEST_DIR:$PATH" select_release_asset "$ASSET_TEST_DIR/release.json" oxidns-b.tar.gz
+test "$SELECT_TAG" = "v1.2.3"
+test "$SELECT_ASSET_NAME" = "oxidns-b.tar.gz"
+test "$SELECT_URL" = "https://example.invalid/b"
+test "$SELECT_SHA256" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+test "$SELECT_SIZE" = "20"
+! PATH="$ASSET_TEST_DIR:$PATH" select_release_asset "$ASSET_TEST_DIR/release.json" oxidns-missing.tar.gz
+rm -rf "$ASSET_TEST_DIR"
+
+# procd exits 0 for a service that is registered but has no running
+# instance, so the dnsmasq check must read the status text just as the OxiDNS
+# service check does.
+DNSMASQ_STATUS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-dnsmasq-status.XXXXXX")"
+cat > "$DNSMASQ_STATUS_DIR/init" <<'EOF'
+#!/bin/sh
+printf '%s\n' "${FAKE_DNSMASQ_STATE:-}"
+exit "${FAKE_DNSMASQ_RC:-3}"
+EOF
+chmod 755 "$DNSMASQ_STATUS_DIR/init"
+cat > "$DNSMASQ_STATUS_DIR/pgrep" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod 755 "$DNSMASQ_STATUS_DIR/pgrep"
+eval "$(sed -n '/^dnsmasq_running()/,/^}/p' root/usr/libexec/rpcd/luci.oxidns)"
+PATH="$DNSMASQ_STATUS_DIR:$PATH" FAKE_DNSMASQ_STATE=running FAKE_DNSMASQ_RC=0 \
+	OXIDNS_DNSMASQ_INIT="$DNSMASQ_STATUS_DIR/init" dnsmasq_running
+! PATH="$DNSMASQ_STATUS_DIR:$PATH" FAKE_DNSMASQ_STATE='active with no instances' FAKE_DNSMASQ_RC=0 \
+	OXIDNS_DNSMASQ_INIT="$DNSMASQ_STATUS_DIR/init" dnsmasq_running
+! PATH="$DNSMASQ_STATUS_DIR:$PATH" FAKE_DNSMASQ_STATE='' FAKE_DNSMASQ_RC=3 \
+	OXIDNS_DNSMASQ_INIT="$DNSMASQ_STATUS_DIR/init" dnsmasq_running
+rm -rf "$DNSMASQ_STATUS_DIR"
 eval "$(sed -n '/^bundle_includes_webui()/,/^}/p' root/usr/libexec/rpcd/luci.oxidns)"
 eval "$(sed -n '/^webui_install_bundle()/,/^}/p' root/usr/libexec/rpcd/luci.oxidns)"
 eval "$(sed -n '/^dir_has_files()/,/^}/p' root/usr/libexec/rpcd/luci.oxidns)"
@@ -382,6 +495,10 @@ EOF
 	rm -rf "$REMOVE_PREFLIGHT_DIR"
 	rm -rf "$FAKE_UCI_DIR"
 printf '%s' '{"limit":"20"}' | root/usr/libexec/rpcd/luci.oxidns call logs_recent | json_ok "v.ok === true && v.source === 'logread' && Array.isArray(v.lines) && !('entries' in v)"
+# A leading zero must not reach shell arithmetic: dash and busybox ash abort
+# with "Illegal number: 08" when the limit is multiplied.
+printf '%s' '{"limit":"08"}' | root/usr/libexec/rpcd/luci.oxidns call logs_recent | json_ok "v.ok === true && Array.isArray(v.lines)"
+printf '%s' '{"limit":"99999999"}' | root/usr/libexec/rpcd/luci.oxidns call logs_recent | json_ok "v.ok === true && Array.isArray(v.lines)"
 printf '%s' '{}' | root/usr/libexec/rpcd/luci.oxidns call logs_path_read | json_ok "v.ok === true && typeof v.log_dir === 'string' && v.log_dir.length > 0 && typeof v.log_file === 'string' && v.default_dir === '/tmp/oxidns' && typeof v.configured === 'boolean'"
 SERVICE_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-service-log-test.XXXXXX")"
 # Records only the last argument, which is the message passed after `-t <tag>`.
@@ -665,6 +782,41 @@ dns_status_call | json_ok "v.ok === true && v.oxidns_configured_53 === true && v
 : > "$DNS_TEST_DIR/proc-net/udp"
 : > "$DNS_TEST_DIR/proc-net/tcp"
 
+# 7h. Forwarding needs a TCP listener too: dnsmasq uses TCP for truncated
+# answers and its own upstream TCP queries. A UDP-only listener must not read
+# as ready or allow enabling the integration.
+cat > "$DNS_TEST_DIR/config-5335.yaml" <<'EOF'
+plugins:
+  - type: udp_server
+    args:
+      listen: 127.0.0.1:5335
+  - type: tcp_server
+    args:
+      listen: 127.0.0.1:5335
+EOF
+mkdir -p "$DNS_TEST_DIR/tmp"
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$DNS_TEST_DIR/config-5335.yaml
+EOF
+printf '%s\n' \
+	'  sl  local_address rem_address   st' \
+	'   0: 0100007F:14D7 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 0 0 0' \
+	> "$DNS_TEST_DIR/proc-net/udp"
+dns_status_call | json_ok "v.ok === true && v.target === '127.0.0.1#5335' && v.listener_active === false && v.can_enable === false"
+printf '%s' '{}' |
+	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" \
+	OXIDNS_PROC_NET_DIR="$DNS_TEST_DIR/proc-net" TMPDIR="$DNS_TEST_DIR/tmp" \
+	root/usr/libexec/rpcd/luci.oxidns call dns_integration_enable |
+	json_ok "v.ok === false && v.code === 'dns_integration_listener_inactive'"
+printf '%s\n' \
+	'  sl  local_address rem_address   st' \
+	'   0: 0100007F:14D7 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 0 0 0' \
+	> "$DNS_TEST_DIR/proc-net/tcp"
+dns_status_call | json_ok "v.ok === true && v.listener_active === true && v.can_enable === true"
+: > "$DNS_TEST_DIR/proc-net/udp"
+: > "$DNS_TEST_DIR/proc-net/tcp"
+
 # 8. Saving a configuration that takes port 53 while dnsmasq still provides
 # DNS succeeds but carries a warning. With dnsmasq DNS disabled there is no
 # warning because the takeover is intentional.
@@ -718,7 +870,194 @@ EOF
 PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" \
 	root/usr/libexec/rpcd/luci.oxidns call config_read |
 	json_ok "v.ok === true && !('warning' in v)"
+
+# 10. Guided edits must preserve the file's own indentation. A four-space
+# `log:` block used to be missed, appending a second `file:` key with the
+# wrong indentation and breaking the configuration.
+FOUR_SPACE_CONFIG="$DNS_TEST_DIR/config-4space.yaml"
+cat > "$FOUR_SPACE_CONFIG" <<'EOF'
+log:
+    file: "/tmp/old/oxidns.log"
+plugins:
+  - type: udp_server
+    args:
+      listen: :5353
+EOF
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$FOUR_SPACE_CONFIG
+oxidns.main.working_dir=$DNS_TEST_DIR/work
+EOF
+printf '%s' "{\"path\":\"$DNS_TEST_DIR/oxidns-logs\",\"restart\":\"false\"}" |
+	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" TMPDIR="$DNS_TEST_DIR/tmp" \
+	OXIDNS_BIN="$DNS_TEST_DIR/bin/oxidns" \
+	root/usr/libexec/rpcd/luci.oxidns call logs_path_save |
+	json_ok "v.ok === true"
+grep -Fqx "    file: \"$DNS_TEST_DIR/oxidns-logs/oxidns.log\"" "$FOUR_SPACE_CONFIG"
+test "$(grep -c '^[[:space:]]*file:' "$FOUR_SPACE_CONFIG")" = "1"
+! grep -q '/tmp/old/oxidns.log' "$FOUR_SPACE_CONFIG"
+
+# 10b. A `log:` block without `file:` gets the option inside the block, not
+# appended at the end of the file where it would belong to another key.
+MISSING_FILE_CONFIG="$DNS_TEST_DIR/config-4space-missing.yaml"
+cat > "$MISSING_FILE_CONFIG" <<'EOF'
+log:
+    level: info
+plugins:
+  - type: udp_server
+    args:
+      listen: :5353
+EOF
+reset_dns_state <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+oxidns.main.config_path=$MISSING_FILE_CONFIG
+oxidns.main.working_dir=$DNS_TEST_DIR/work
+EOF
+printf '%s' "{\"path\":\"$DNS_TEST_DIR/oxidns-logs\",\"restart\":\"false\"}" |
+	PATH="$DNS_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$DNS_TEST_STATE" TMPDIR="$DNS_TEST_DIR/tmp" \
+	OXIDNS_BIN="$DNS_TEST_DIR/bin/oxidns" \
+	root/usr/libexec/rpcd/luci.oxidns call logs_path_save |
+	json_ok "v.ok === true"
+test "$(grep -c '^[[:space:]]*file:' "$MISSING_FILE_CONFIG")" = "1"
+awk '
+	previous != "" && $0 == "plugins:" {
+		exit (previous ~ /^    file: /) ? 0 : 1
+	}
+	{ previous = $0 }
+' "$MISSING_FILE_CONFIG"
 rm -rf "$DNS_TEST_DIR"
+
+
+# Removing the core must not leave dnsmasq pointing at a listener that no
+# longer exists. A managed integration is disabled first; a port 53 takeover is
+# reported so the operator can bring another resolver back.
+REMOVE_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-remove-dns.XXXXXX")"
+mkdir -p "$REMOVE_TEST_DIR/bin" "$REMOVE_TEST_DIR/tmp" \
+	"$REMOVE_TEST_DIR/oxidns/work" "$REMOVE_TEST_DIR/webui"
+REMOVE_TEST_STATE="$REMOVE_TEST_DIR/state"
+REMOVE_TEST_BIN="$REMOVE_TEST_DIR/oxidns-bin"
+REMOVE_TEST_CONFIG="$REMOVE_TEST_DIR/oxidns/config.yaml"
+printf 'core' > "$REMOVE_TEST_BIN"
+printf '%s\n' 'listen: 127.0.0.1:5335' > "$REMOVE_TEST_CONFIG"
+cat > "$REMOVE_TEST_DIR/bin/uci" <<'EOF'
+#!/bin/sh
+set -eu
+[ "${1:-}" = "-q" ] && shift
+CMD="${1:-}"
+shift || true
+STATE="${FAKE_UCI_STATE:?}"
+case "$CMD" in
+	get)
+		KEY="${1:-}"
+		[ -f "$STATE" ] || exit 1
+		grep -F -q -- "$KEY=" "$STATE" || exit 1
+		LINE="$(grep -F -- "$KEY=" "$STATE" | tail -n 1)"
+		printf '%s\n' "${LINE#*=}"
+		;;
+	show)
+		PREFIX="${1:-}="
+		[ -f "$STATE" ] || exit 0
+		grep -F -- "$PREFIX" "$STATE" || true
+		;;
+	set)
+		ASSIGNMENT="${1:-}"
+		KEY="${ASSIGNMENT%%=*}"
+		VALUE="${ASSIGNMENT#*=}"
+		if [ -f "$STATE" ]; then
+			grep -F -v -- "$KEY=" "$STATE" > "$STATE.tmp" || true
+		else
+			: > "$STATE.tmp"
+		fi
+		printf '%s=%s\n' "$KEY" "$VALUE" >> "$STATE.tmp"
+		mv "$STATE.tmp" "$STATE"
+		;;
+	add_list)
+		printf '%s\n' "${1:-}" >> "$STATE"
+		;;
+	del_list)
+		ASSIGNMENT="${1:-}"
+		KEY="${ASSIGNMENT%%=*}"
+		VALUE="${ASSIGNMENT#*=}"
+		awk -v key="$KEY" -v value="$VALUE" '
+			!(index($0, key "=") == 1 && substr($0, length(key) + 2) == value)
+		' "$STATE" > "$STATE.tmp"
+		mv "$STATE.tmp" "$STATE"
+		;;
+	delete)
+		KEY="${1:-}"
+		[ -f "$STATE" ] || exit 0
+		awk -v key="$KEY" '
+			!(index($0, key "=") == 1 || index($0, key ".") == 1)
+		' "$STATE" > "$STATE.tmp"
+		mv "$STATE.tmp" "$STATE"
+		;;
+	commit|revert)
+		exit 0
+		;;
+	*)
+		exit 1
+		;;
+esac
+EOF
+chmod 755 "$REMOVE_TEST_DIR/bin/uci"
+cat > "$REMOVE_TEST_STATE" <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].server=1.1.1.1
+dhcp.@dnsmasq[0].server=127.0.0.1#5335
+dhcp.@dnsmasq[0].noresolv=1
+oxidns.main.config_path=$REMOVE_TEST_CONFIG
+oxidns.main.working_dir=$REMOVE_TEST_DIR/oxidns/work
+oxidns.dns_integration=state
+oxidns.dns_integration.managed=1
+oxidns.dns_integration.forward=127.0.0.1#5335
+oxidns.dns_integration.server_prev=1.1.1.1
+oxidns.dns_integration.server_prev=9.9.9.9
+oxidns.dns_integration.noresolv_set=0
+oxidns.dns_integration.noresolv_value=
+EOF
+printf '%s' '{}' |
+	PATH="$REMOVE_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$REMOVE_TEST_STATE" \
+	TMPDIR="$REMOVE_TEST_DIR/tmp" OXIDNS_BIN="$REMOVE_TEST_BIN" \
+	OXIDNS_WEBUI_DIR="$REMOVE_TEST_DIR/webui" \
+	root/usr/libexec/rpcd/luci.oxidns call core_remove |
+	json_ok "v.ok === true && v.dns_integration_disabled === true && v.dns_takeover_configured === false"
+grep -Fqx 'dhcp.@dnsmasq[0].server=1.1.1.1' "$REMOVE_TEST_STATE"
+grep -Fqx 'dhcp.@dnsmasq[0].server=9.9.9.9' "$REMOVE_TEST_STATE"
+! grep -Fq 'dhcp.@dnsmasq[0].server=127.0.0.1#5335' "$REMOVE_TEST_STATE"
+! grep -Fq 'dhcp.@dnsmasq[0].noresolv' "$REMOVE_TEST_STATE"
+! grep -Fq 'oxidns.dns_integration' "$REMOVE_TEST_STATE"
+test ! -e "$REMOVE_TEST_BIN"
+test -f "$REMOVE_TEST_CONFIG"
+
+# A direct takeover cannot be reverted automatically: removing the core while
+# dnsmasq DNS stays disabled leaves port 53 unanswered, and the result says so.
+mkdir -p "$REMOVE_TEST_DIR/webui"
+printf 'core' > "$REMOVE_TEST_BIN"
+REMOVE_TAKEOVER_CONFIG="$REMOVE_TEST_DIR/oxidns/takeover.yaml"
+cat > "$REMOVE_TAKEOVER_CONFIG" <<'EOF'
+plugins:
+  - type: udp_server
+    args:
+      listen: 0.0.0.0:53
+  - type: tcp_server
+    args:
+      listen: 0.0.0.0:53
+EOF
+cat > "$REMOVE_TEST_STATE" <<EOF
+dhcp.@dnsmasq[0]=dnsmasq
+dhcp.@dnsmasq[0].port=0
+oxidns.main.config_path=$REMOVE_TAKEOVER_CONFIG
+oxidns.main.working_dir=$REMOVE_TEST_DIR/oxidns/work
+EOF
+printf '%s' '{}' |
+	PATH="$REMOVE_TEST_DIR/bin:$PATH" FAKE_UCI_STATE="$REMOVE_TEST_STATE" \
+	TMPDIR="$REMOVE_TEST_DIR/tmp" OXIDNS_BIN="$REMOVE_TEST_BIN" \
+	OXIDNS_WEBUI_DIR="$REMOVE_TEST_DIR/webui" \
+	root/usr/libexec/rpcd/luci.oxidns call core_remove |
+	json_ok "v.ok === true && v.dns_integration_disabled === false && v.dns_takeover_configured === true"
+grep -Fqx 'dhcp.@dnsmasq[0].port=0' "$REMOVE_TEST_STATE"
+test ! -e "$REMOVE_TEST_BIN"
+rm -rf "$REMOVE_TEST_DIR"
 
 DIST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/luci-app-oxidns-dist.XXXXXX")"
 scripts/build-luci-package.sh 0.1.0 "$DIST_DIR" >/dev/null

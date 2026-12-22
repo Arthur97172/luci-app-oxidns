@@ -1859,6 +1859,12 @@ msgstr "OxiDNS 未在配置的 DNS 端口上监听。请重启 OxiDNS 后重试�
 msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
 msgstr "OxiDNS 已配置为监听 53 端口且 dnsmasq 的 DNS 功能已关闭，但 OxiDNS 已停止运行，局域网 DNS 解析全部失败。"
 
+msgid "Removing the core will disable system DNS integration and restore the previous dnsmasq settings."
+msgstr "移除核心将禁用系统 DNS 集成并恢复之前的 dnsmasq 设置。"
+
+msgid "Removing the core leaves port 53 unanswered because dnsmasq DNS is disabled. Restore another DNS resolver on port 53 after removal."
+msgstr "移除核心后，由于 dnsmasq 的 DNS 功能已禁用，53 端口将无人应答。请在移除后恢复 53 端口上的其他 DNS 解析器。"
+
 msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but it is not listening on port 53. LAN DNS resolution is failing; apply the saved configuration or check for a port conflict."
 msgstr "OxiDNS 已配置为监听 53 端口且 dnsmasq 的 DNS 功能已关闭，但当前没有在 53 端口监听，局域网 DNS 解析失败。请应用保存的配置或检查端口占用。"
 
@@ -1906,6 +1912,9 @@ msgstr "系统 DNS 接入已启用。"
 
 msgid "System DNS integration is enabled. Stopping OxiDNS will make LAN DNS resolution fail until OxiDNS is started again or system DNS integration is disabled."
 msgstr "系统 DNS 接入已启用。停止 OxiDNS 后，局域网 DNS 解析将失败，直到重新启动 OxiDNS 或取消系统 DNS 接入。"
+
+msgid "OxiDNS is serving port 53 directly with dnsmasq DNS disabled. Stopping OxiDNS will break DNS resolution for all LAN clients."
+msgstr "OxiDNS 正在 dnsmasq DNS 已禁用（端口 0）的情况下直接提供 53 端口。停止 OxiDNS 将中断所有局域网客户端的 DNS 解析。"
 
 msgid "System DNS integration is not enabled."
 msgstr "系统 DNS 接入未启用。"

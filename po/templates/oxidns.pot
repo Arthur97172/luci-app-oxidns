@@ -1857,6 +1857,12 @@ msgstr ""
 msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but OxiDNS is stopped. All LAN DNS resolution is failing."
 msgstr ""
 
+msgid "Removing the core will disable system DNS integration and restore the previous dnsmasq settings."
+msgstr ""
+
+msgid "Removing the core leaves port 53 unanswered because dnsmasq DNS is disabled. Restore another DNS resolver on port 53 after removal."
+msgstr ""
+
 msgid "OxiDNS is configured to listen on port 53 with dnsmasq DNS disabled, but it is not listening on port 53. LAN DNS resolution is failing; apply the saved configuration or check for a port conflict."
 msgstr ""
 
@@ -1903,6 +1909,9 @@ msgid "System DNS integration is already enabled."
 msgstr ""
 
 msgid "System DNS integration is enabled. Stopping OxiDNS will make LAN DNS resolution fail until OxiDNS is started again or system DNS integration is disabled."
+msgstr ""
+
+msgid "OxiDNS is serving port 53 directly with dnsmasq DNS disabled. Stopping OxiDNS will break DNS resolution for all LAN clients."
 msgstr ""
 
 msgid "System DNS integration is not enabled."

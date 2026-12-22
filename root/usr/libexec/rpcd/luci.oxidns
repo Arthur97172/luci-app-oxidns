@@ -5,7 +5,7 @@ set -eu
 UCI_PACKAGE="oxidns"
 UCI_SECTION="main"
 OXIDNS_BIN="${OXIDNS_BIN:-/usr/bin/oxidns}"
-WEBUI_DIR="/usr/share/oxidns/webui"
+WEBUI_DIR="${OXIDNS_WEBUI_DIR:-/usr/share/oxidns/webui}"
 TARGETS_FILE="${OXIDNS_TARGETS_FILE:-/usr/share/oxidns/targets.json}"
 SCHEMA_FILE="${OXIDNS_SCHEMA_FILE:-/usr/share/oxidns/config-schema.json}"
 PLUGIN_TYPES_FILE="${OXIDNS_PLUGIN_TYPES_FILE:-/usr/share/oxidns/plugin-types.json}"
@@ -435,8 +435,14 @@ dnsmasq_available() {
 }
 
 dnsmasq_running() {
-	if [ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq status >/dev/null 2>&1; then
-		return 0
+	DNSMASQ_INIT="${OXIDNS_DNSMASQ_INIT:-/etc/init.d/dnsmasq}"
+	if [ -x "$DNSMASQ_INIT" ]; then
+		# procd exits 0 for a registered service with no running instance, so
+		# the state text decides, exactly as for the OxiDNS service itself.
+		DNSMASQ_STATE="$("$DNSMASQ_INIT" status 2>/dev/null || true)"
+		case "$DNSMASQ_STATE" in
+			running|running\ *) return 0 ;;
+		esac
 	fi
 	if command -v pgrep >/dev/null 2>&1 && pgrep -x dnsmasq >/dev/null 2>&1; then
 		return 0
@@ -1131,8 +1137,11 @@ emit_dns_integration_status() {
 	if dns_forward_target 2>/dev/null; then
 		DNS_STATUS_TARGET="$DNS_TARGET"
 		DNS_STATUS_PORT="$DNS_TARGET_PORT"
+		# dnsmasq forwards over both UDP and TCP, so the target is only ready
+		# once OxiDNS accepts on both transports.
 		if [ "$DNS_STATUS_SERVICE_RUNNING" = "1" ] &&
-			dns_port_listening_udp "$DNS_TARGET_HOST" "$DNS_TARGET_PORT"; then
+			dns_port_listening_udp "$DNS_TARGET_HOST" "$DNS_TARGET_PORT" &&
+			dns_port_listening_tcp "$DNS_TARGET_HOST" "$DNS_TARGET_PORT"; then
 			DNS_STATUS_LISTENER_ACTIVE=1
 			DNS_STATUS_TARGET_READY=1
 		fi
@@ -1256,7 +1265,8 @@ emit_dns_integration_enable_locked() {
 		json_error "dns_integration_listener_unknown" "$DNS_TARGET_REASON"
 		return 1
 	fi
-	if ! dns_port_listening_udp "$DNS_TARGET_HOST" "$DNS_TARGET_PORT"; then
+	if ! dns_port_listening_udp "$DNS_TARGET_HOST" "$DNS_TARGET_PORT" ||
+		! dns_port_listening_tcp "$DNS_TARGET_HOST" "$DNS_TARGET_PORT"; then
 		json_error "dns_integration_listener_inactive" "OxiDNS is not listening on the configured DNS port. Restart OxiDNS and try again."
 		return 1
 	fi
@@ -1338,6 +1348,50 @@ emit_dns_integration_enable_locked() {
 
 emit_dns_integration_enable() {
 	run_with_dns_lock emit_dns_integration_enable_locked
+}
+
+# Undo a managed dnsmasq integration without printing a JSON result. Returns 0
+# when an integration was disabled, 1 when none was managed, and 2 when the
+# dnsmasq or state update failed.
+dns_integration_disable_managed_quiet() {
+	dnsmasq_available || return 1
+	dns_integration_managed || return 1
+	DNS_MANAGED_FORWARD="$(dns_state_get forward)"
+	valid_dns_forward "$DNS_MANAGED_FORWARD" || return 2
+	DNS_PREVIOUS="$(dns_state_list server_prev || true)"
+	DNS_NO_RESOLV_SET="$(dns_state_get noresolv_set)"
+	DNS_NO_RESOLV_VALUE="$(dns_state_get noresolv_value)"
+
+	uci -q del_list "dhcp.@dnsmasq[0].server=$DNS_MANAGED_FORWARD" >/dev/null 2>&1 || true
+	if [ -n "$DNS_PREVIOUS" ]; then
+		if ! printf '%s\n' "$DNS_PREVIOUS" | while IFS= read -r DNS_ENTRY; do
+			[ -n "$DNS_ENTRY" ] || continue
+			if ! dnsmasq_has_server "$DNS_ENTRY"; then
+				uci -q add_list "dhcp.@dnsmasq[0].server=$DNS_ENTRY" || exit 1
+			fi
+		done; then
+			uci -q revert dhcp >/dev/null 2>&1 || true
+			return 2
+		fi
+	fi
+	if [ "$DNS_NO_RESOLV_SET" = "1" ]; then
+		if ! uci -q set "dhcp.@dnsmasq[0].noresolv=$DNS_NO_RESOLV_VALUE"; then
+			uci -q revert dhcp >/dev/null 2>&1 || true
+			return 2
+		fi
+	else
+		uci -q delete dhcp.@dnsmasq[0].noresolv >/dev/null 2>&1 || true
+	fi
+	if ! uci -q commit dhcp; then
+		uci -q revert dhcp >/dev/null 2>&1 || true
+		return 2
+	fi
+	if dnsmasq_running; then
+		dnsmasq_reload >/dev/null 2>&1 || true
+	fi
+	uci -q delete oxidns.dns_integration >/dev/null 2>&1 || true
+	uci -q commit oxidns >/dev/null 2>&1 || true
+	return 0
 }
 
 emit_dns_integration_disable_locked() {
@@ -2052,8 +2106,8 @@ config_log_file_value() {
 			in_log = (top == "log")
 			next
 		}
-		in_log && /^[[:space:]][[:space:]]file:[[:space:]]*/ {
-			sub(/^[[:space:]][[:space:]]file:[[:space:]]*/, "")
+		in_log && /^[[:space:]]+file:[[:space:]]*/ {
+			sub(/^[[:space:]]+file:[[:space:]]*/, "")
 			sub(/[[:space:]]+#.*$/, "")
 			gsub(/^["'\'']|["'\'']$/, "")
 			print
@@ -2080,10 +2134,11 @@ write_config_with_log_file() {
 	SOURCE="$1"
 	LOG_VALUE="$2"
 	awk -v log_value="$LOG_VALUE" '
-		BEGIN { in_log = 0; log_seen = 0; file_done = 0 }
+		BEGIN { in_log = 0; log_seen = 0; file_done = 0; log_indent = "" }
 		/^[^[:space:]#][^:]*:/ {
 			if (in_log && !file_done) {
-				print "  file: \"" log_value "\""
+				indent = (log_indent != "" ? log_indent : "  ")
+				print indent "file: \"" log_value "\""
 				file_done = 1
 			}
 			top = $0
@@ -2091,14 +2146,25 @@ write_config_with_log_file() {
 			gsub(/^["'\'']|["'\'']$/, "", top)
 			gsub(/[[:space:]]+$/, "", top)
 			in_log = (top == "log")
-			if (in_log)
+			if (in_log) {
 				log_seen = 1
+				log_indent = ""
+			}
 			print
 			next
 		}
-		in_log && /^[[:space:]][[:space:]]file:[[:space:]]*/ {
-			print "  file: \"" log_value "\""
+		in_log && /^[[:space:]]+file:[[:space:]]*/ {
+			match($0, /^[[:space:]]+/)
+			print substr($0, RSTART, RLENGTH) "file: \"" log_value "\""
 			file_done = 1
+			next
+		}
+		in_log && /^[[:space:]]+[^[:space:]#]/ {
+			if (log_indent == "") {
+				match($0, /^[[:space:]]+/)
+				log_indent = substr($0, RSTART, RLENGTH)
+			}
+			print
 			next
 		}
 		{ print }
@@ -2108,7 +2174,8 @@ write_config_with_log_file() {
 				print "  file: \"" log_value "\""
 			}
 			else if (!file_done) {
-				print "  file: \"" log_value "\""
+				indent = (log_indent != "" ? log_indent : "  ")
+				print indent "file: \"" log_value "\""
 			}
 		}
 	' "$SOURCE"
@@ -2299,10 +2366,16 @@ emit_logs_recent() {
 	load_settings
 	INPUT="$(cat)"
 	LIMIT="$(input_value limit "$INPUT")"
-	[ -n "$LIMIT" ] || LIMIT=200
+	# Strip leading zeros before any arithmetic: the shell rejects values such
+	# as `08` as an illegal octal number. Non-numeric input falls back to the
+	# default, and oversized limits are capped.
+	LIMIT="$(printf '%s' "$LIMIT" | sed 's/^0*//')"
 	case "$LIMIT" in
-		*[!0-9]*|'') LIMIT=200 ;;
+		''|*[!0-9]*) LIMIT=200 ;;
 	esac
+	if [ ${#LIMIT} -gt 4 ] || { [ ${#LIMIT} -eq 4 ] && [ "$LIMIT" -gt 5000 ]; }; then
+		LIMIT=5000
+	fi
 	TMP_FILE="$(mktemp "$TMP_ROOT/oxidns-logs.XXXXXX")"
 	LOG_FILE_PATH="$(resolve_log_file 2>/dev/null || true)"
 	if [ -n "$LOG_FILE_PATH" ] && [ -r "$LOG_FILE_PATH" ]; then
@@ -2615,6 +2688,45 @@ version_is_newer() {
 		sub(/\+.*$/, "", value)
 		return value
 	}
+	# Semver pre-release precedence: identifiers compare segment by segment,
+	# numeric identifiers numerically, and a numeric identifier sorts below an
+	# alphanumeric one. Plain string comparison made rc.10 older than rc.9.
+	function prerelease_compare(left, right,    left_parts, right_parts, left_count, right_count, count, i, a, b, a_num, b_num) {
+		if (left == right)
+			return 0
+		left_count = split(left, left_parts, ".")
+		right_count = split(right, right_parts, ".")
+		count = left_count < right_count ? left_count : right_count
+		for (i = 1; i <= count; i++) {
+			a = left_parts[i]
+			b = right_parts[i]
+			a_num = (a ~ /^[0-9]+$/)
+			b_num = (b ~ /^[0-9]+$/)
+			if (a_num && b_num) {
+				if (a + 0 > b + 0)
+					return 1
+				if (a + 0 < b + 0)
+					return -1
+			}
+			else if (a_num) {
+				return -1
+			}
+			else if (b_num) {
+				return 1
+			}
+			else if (a > b) {
+				return 1
+			}
+			else if (a < b) {
+				return -1
+			}
+		}
+		if (left_count > right_count)
+			return 1
+		if (left_count < right_count)
+			return -1
+		return 0
+	}
 	BEGIN {
 		candidate = strip_prefix(candidate)
 		current = strip_prefix(current)
@@ -2640,7 +2752,7 @@ version_is_newer() {
 		if (candidate_pre != "" && current_pre == "")
 			exit 1
 		if (candidate_pre != "" && current_pre != "")
-			exit (candidate_pre > current_pre ? 0 : 1)
+			exit (prerelease_compare(candidate_pre, current_pre) > 0 ? 0 : 1)
 		exit 1
 	}'
 }
@@ -2662,53 +2774,27 @@ select_release_asset() {
 	SELECT_TAG="$(jsonfilter -i "$RELEASE_FILE" -e '@.tag_name' 2>/dev/null || true)"
 	[ -n "$SELECT_TAG" ] || return 1
 
-	NAME_FILE="$(mktemp "$TMP_ROOT/oxidns-asset-name.XXXXXX")"
-	URL_FILE="$(mktemp "$TMP_ROOT/oxidns-asset-url.XXXXXX")"
-	DIGEST_FILE="$(mktemp "$TMP_ROOT/oxidns-asset-digest.XXXXXX")"
-	SIZE_FILE="$(mktemp "$TMP_ROOT/oxidns-asset-size.XXXXXX")"
-	SELECT_FILE="$(mktemp "$TMP_ROOT/oxidns-asset-selected.XXXXXX")"
+	# Read every field from the selected asset by index. Collecting each field
+	# into its own parallel list shifted the rows whenever an asset omitted an
+	# optional field such as `digest`, which could select another asset's URL.
+	SELECT_COUNT="$(jsonfilter -i "$RELEASE_FILE" -e '@.assets[*].name' 2>/dev/null | wc -l)"
+	SELECT_COUNT="$(printf '%s' "$SELECT_COUNT" | tr -d '[:space:]')"
+	case "$SELECT_COUNT" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	SELECT_INDEX=0
+	while [ "$SELECT_INDEX" -lt "$SELECT_COUNT" ]; do
+		SELECT_NAME="$(jsonfilter -i "$RELEASE_FILE" -e "@.assets[$SELECT_INDEX].name" 2>/dev/null || true)"
+		if [ "$SELECT_NAME" = "$WANT_ASSET" ]; then
+			SELECT_ASSET_NAME="$SELECT_NAME"
+			SELECT_URL="$(jsonfilter -i "$RELEASE_FILE" -e "@.assets[$SELECT_INDEX].browser_download_url" 2>/dev/null || true)"
+			SELECT_SHA256="$(jsonfilter -i "$RELEASE_FILE" -e "@.assets[$SELECT_INDEX].digest" 2>/dev/null | sed 's/^sha256://')"
+			SELECT_SIZE="$(jsonfilter -i "$RELEASE_FILE" -e "@.assets[$SELECT_INDEX].size" 2>/dev/null || true)"
+			break
+		fi
+		SELECT_INDEX=$((SELECT_INDEX + 1))
+	done
 
-	if ! jsonfilter -i "$RELEASE_FILE" -e '@.assets[*].name' > "$NAME_FILE" 2>/dev/null ||
-		! jsonfilter -i "$RELEASE_FILE" -e '@.assets[*].browser_download_url' > "$URL_FILE" 2>/dev/null ||
-		! jsonfilter -i "$RELEASE_FILE" -e '@.assets[*].digest' > "$DIGEST_FILE" 2>/dev/null ||
-		! jsonfilter -i "$RELEASE_FILE" -e '@.assets[*].size' > "$SIZE_FILE" 2>/dev/null; then
-		rm -f "$NAME_FILE" "$URL_FILE" "$DIGEST_FILE" "$SIZE_FILE" "$SELECT_FILE"
-		return 1
-	fi
-
-	if ! awk -v want="$WANT_ASSET" -v url_file="$URL_FILE" -v digest_file="$DIGEST_FILE" -v size_file="$SIZE_FILE" '
-		BEGIN {
-			while ((getline url < url_file) > 0)
-				urls[++url_count] = url;
-			while ((getline digest < digest_file) > 0)
-				digests[++digest_count] = digest;
-			while ((getline size < size_file) > 0)
-				sizes[++size_count] = size;
-		}
-		{
-			idx++;
-			if ($0 == want) {
-				print $0;
-				print urls[idx];
-				print digests[idx];
-				print sizes[idx];
-				found = 1;
-				exit;
-			}
-		}
-		END {
-			exit found ? 0 : 1;
-		}
-	' "$NAME_FILE" > "$SELECT_FILE"; then
-		rm -f "$NAME_FILE" "$URL_FILE" "$DIGEST_FILE" "$SIZE_FILE" "$SELECT_FILE"
-		return 1
-	fi
-
-	SELECT_ASSET_NAME="$(sed -n '1p' "$SELECT_FILE")"
-	SELECT_URL="$(sed -n '2p' "$SELECT_FILE")"
-	SELECT_SHA256="$(sed -n '3p' "$SELECT_FILE" | sed 's/^sha256://')"
-	SELECT_SIZE="$(sed -n '4p' "$SELECT_FILE")"
-	rm -f "$NAME_FILE" "$URL_FILE" "$DIGEST_FILE" "$SIZE_FILE" "$SELECT_FILE"
 	[ -n "$SELECT_ASSET_NAME" ] && [ -n "$SELECT_URL" ]
 }
 
@@ -3680,6 +3766,21 @@ emit_core_remove_locked() {
 		core_progress_command "$INIT disable"
 		"$INIT" disable >/dev/null 2>&1 || true
 	fi
+	# Removing the core takes the DNS listener away with it, so first undo a
+	# managed dnsmasq integration. A port 53 takeover cannot be reverted
+	# automatically; report it so the operator can restore another resolver.
+	DNS_INTEGRATION_DISABLED=0
+	DNS_TAKEOVER_CONFIGURED=0
+	REMOVE_WARNING=""
+	if dns_integration_disable_managed_quiet; then
+		DNS_INTEGRATION_DISABLED=1
+		core_progress_log "info" "system DNS integration disabled"
+	fi
+	if dns_direct_target 2>/dev/null; then
+		DNS_TAKEOVER_CONFIGURED=1
+		REMOVE_WARNING="OxiDNS was configured to take over port 53; dnsmasq DNS remains disabled. Restore another DNS resolver on port 53 after removal."
+		core_progress_log "warning" "OxiDNS was configured to take over port 53; dnsmasq DNS remains disabled"
+	fi
 	core_progress_command "rm -f $OXIDNS_BIN"
 	rm -f "$OXIDNS_BIN"
 	core_progress_command "rm -rf $WEBUI_DIR"
@@ -3717,6 +3818,14 @@ emit_core_remove_locked() {
 	if [ "$CONFIG_REMOVED" = "1" ]; then json_bool 0; else json_bool 1; fi
 	printf ',"working_dir_preserved":'
 	if [ "$WORKDIR_REMOVED" = "1" ]; then json_bool 0; else json_bool 1; fi
+	printf ',"dns_integration_disabled":'
+	json_bool "$DNS_INTEGRATION_DISABLED"
+	printf ',"dns_takeover_configured":'
+	json_bool "$DNS_TAKEOVER_CONFIGURED"
+	if [ -n "$REMOVE_WARNING" ]; then
+		printf ',"warning":'
+		json_string "$REMOVE_WARNING"
+	fi
 	printf '}\n'
 }
 

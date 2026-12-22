@@ -41,20 +41,95 @@ function textOf(node) {
 		return node;
 	if (Array.isArray(node))
 		return node.map(textOf).join(' ');
-	if (node.children)
+	if (node.children && node.children.length)
 		return textOf(node.children);
+	if (typeof node.textContent === 'string')
+		return node.textContent;
 	return '';
+}
+
+const modals = [];
+const rpcQueues = {};
+const pollCallbacks = [];
+const elements = {};
+
+function deferred() {
+	let resolve, reject;
+	const promise = new Promise((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+
+	return { promise, resolve, reject };
+}
+
+function fakeNode(id) {
+	const node = {
+		id: id,
+		children: [],
+		attrs: {},
+		textContent: '',
+		appendChild(child) {
+			node.children.push(child);
+		},
+		removeChild(child) {
+			const index = node.children.indexOf(child);
+			if (index !== -1)
+				node.children.splice(index, 1);
+		},
+		setAttribute(name, value) {
+			node.attrs[name] = value;
+		}
+	};
+
+	Object.defineProperty(node, 'firstChild', {
+		get: () => node.children[0] || null
+	});
+
+	return node;
+}
+
+function findById(node, id) {
+	if (!node || typeof node !== 'object')
+		return null;
+	if (node.attrs && node.attrs.id === id)
+		return node;
+	for (const child of node.children || []) {
+		const found = findById(child, id);
+		if (found)
+			return found;
+	}
+	return null;
 }
 
 const stubs = {
 	view: { extend: (view) => view },
-	rpc: { declare: () => () => Promise.resolve({}) },
-	ui: { showModal() {}, hideModal() {}, addNotification() {} },
-	poll: { add() {} },
-	L: { resolveDefault: (promise, fallback) => Promise.resolve(fallback) },
+	rpc: {
+		declare: (declaration) => function () {
+			const queue = rpcQueues[declaration.method];
+			if (queue && queue.length)
+				return queue.shift()();
+			return Promise.resolve({});
+		}
+	},
+	ui: {
+		showModal(title, children) {
+			modals.push({ title: title, children: children, text: textOf(children) });
+		},
+		hideModal() {},
+		addNotification() {}
+	},
+	poll: { add(callback) { pollCallbacks.push(callback); } },
+	L: {
+		resolveDefault: (promise, fallback) => Promise.resolve(promise).then(
+			(value) => (value === null || value === undefined) ? fallback : value,
+			() => fallback)
+	},
 	_: (text) => text,
 	i18n: { translate: (text) => text, message: () => '' },
-	document: { getElementById: () => null },
+	document: {
+		getElementById: (id) => elements[id] || (elements[id] = fakeNode(id))
+	},
 	window: { location: { href: 'http://router/', hostname: 'router' } },
 	URL: URL
 };
@@ -387,9 +462,131 @@ for (const testCase of guidedCases) {
 		failures.push(`${testCase.name}: missing ${JSON.stringify(testCase.needle)} in ${JSON.stringify(warnings)}`);
 }
 
+/*
+ * Stopping OxiDNS while dnsmasq's DNS is disabled (port 0) and OxiDNS owns
+ * port 53 breaks DNS for every LAN client, so the stop button must confirm
+ * just as it does for a managed system DNS integration.
+ */
+const RUNNING_STATUS = {
+	ok: true,
+	core: { installed: true, version: '1.0.0' },
+	service_status: { running: true, enabled: true }
+};
+
+const TAKEOVER_DNS = Object.assign({}, BASE, {
+	managed: false,
+	dnsmasq_port: '0',
+	dnsmasq_dns_disabled: true,
+	oxidns_configured_53: true,
+	oxidns_53_listener_active: true,
+	service_running: true,
+	target: '',
+	port: '',
+	listener_active: false,
+	can_enable: false,
+	message: ''
+});
+
+function clickStop(view) {
+	const tree = view.render({ status: RUNNING_STATUS, dns: view.__dns || BASE });
+	return findById(tree, 'oxidns-service-stop');
+}
+
+modals.length = 0;
+for (const key of Object.keys(rpcQueues))
+	delete rpcQueues[key];
+{
+	const view = loadView();
+	view.__dns = TAKEOVER_DNS;
+	/* A click either waits for the confirmation or starts the service call.
+	 * Keep that call pending so neither outcome can refresh the page later and
+	 * consume the deferred responses installed by the race test. */
+	rpcQueues.service_stop = [() => new Promise(() => {})];
+	const button = clickStop(view);
+
+	if (!button)
+		failures.push('direct takeover: the Stop button is missing');
+	else {
+		button.attrs.click({ preventDefault() {} });
+		if (modals.length !== 1)
+			failures.push(`direct takeover: expected a stop confirmation, got ${modals.length} modal(s)`);
+		else if (modals[0].title !== 'Stop OxiDNS' || modals[0].text.indexOf('port 53') === -1)
+			failures.push(`direct takeover: stop confirmation does not mention port 53: ${JSON.stringify(modals[0].text)}`);
+	}
+}
+
+modals.length = 0;
+for (const key of Object.keys(rpcQueues))
+	delete rpcQueues[key];
+{
+	const view = loadView();
+	view.__dns = BASE;
+	/* Keep the service call pending so its refresh cannot consume the deferred
+	 * responses the race test below installs. */
+	rpcQueues.service_stop = [() => new Promise(() => {})];
+	const button = clickStop(view);
+
+	if (button) {
+		button.attrs.click({ preventDefault() {} });
+		const dnsWarning = modals.some((modal) => /LAN DNS/.test(modal.text));
+		if (dnsWarning)
+			failures.push('no takeover: stopping must not warn about LAN DNS');
+	}
+}
+
+/*
+ * Forced refreshes bypass the in-flight guard. When a slower older request
+ * resolves after a newer forced one, its stale result must not overwrite the
+ * fresh state.
+ */
+pollCallbacks.length = 0;
+for (const key of Object.keys(rpcQueues))
+	delete rpcQueues[key];
+modals.length = 0;
+{
+	const view = loadView();
+	view.render({ status: RUNNING_STATUS, dns: Object.assign({}, BASE, { message: 'initial' }) });
+	const refresh = pollCallbacks.pop();
+
+	const newerStatus = Object.assign({}, RUNNING_STATUS, {
+		core: { installed: true, version: '2.0.0' }
+	});
+	const olderStatus = Object.assign({}, RUNNING_STATUS, {
+		core: { installed: true, version: '1.0.0' }
+	});
+	const newerDns = Object.assign({}, BASE, { message: 'newer' });
+	const olderDns = Object.assign({}, BASE, { message: 'older' });
+
+	const statusOlder = deferred();
+	const statusNewer = deferred();
+	const dnsOlder = deferred();
+	const dnsNewer = deferred();
+
+	rpcQueues.status = [() => statusOlder.promise, () => statusNewer.promise];
+	rpcQueues.dns_integration_status = [() => dnsOlder.promise, () => dnsNewer.promise];
+
+	const first = refresh(true);
+	const second = refresh(true);
+
+	statusNewer.resolve(newerStatus);
+	dnsNewer.resolve(newerDns);
+	statusOlder.resolve(olderStatus);
+	dnsOlder.resolve(olderDns);
+
+	await Promise.all([first, second]);
+
+	const coreText = textOf(elements['oxidns-core']);
+	const noteText = textOf(elements['oxidns-dns-integration-note']);
+
+	if (coreText.indexOf('2.0.0') === -1)
+		failures.push(`stale refresh overwrote the newer core status: ${JSON.stringify(coreText)}`);
+	if (noteText.indexOf('newer') === -1)
+		failures.push(`stale DNS refresh overwrote the newer state: ${JSON.stringify(noteText)}`);
+}
+
 if (failures.length) {
 	console.error(failures.join('\n'));
 	process.exit(1);
 }
 
-console.log(`DNS card render checks passed (${CASES.length + guidedCases.length} cases)`);
+console.log(`DNS card render checks passed (${CASES.length + guidedCases.length + 3} cases)`);

@@ -34,8 +34,10 @@ var dnsIntegrationState = {};
 var dnsIntegrationBusy = false;
 var dnsIntegrationKey = null;
 var dnsIntegrationInFlight = null;
+var dnsIntegrationRequestId = 0;
 var dnsIntegrationUpdatedAt = null;
 var statusRefreshInFlight = null;
+var statusRequestId = 0;
 
 function valueOrDash(value) {
 	if (value === null || value === undefined || value === '')
@@ -204,10 +206,22 @@ function blockedServiceActionMessage(action, status) {
 	return null;
 }
 
-function confirmStopWithDnsIntegration() {
+function dnsStopRisk(state) {
+	if (state && state.managed)
+		return 'managed';
+	if (dnsDirectTakeoverConfigured(state))
+		return 'takeover';
+	return '';
+}
+
+function confirmStopWithDnsIntegration(risk) {
+	var message = risk === 'takeover'
+		? _('OxiDNS is serving port 53 directly with dnsmasq DNS disabled. Stopping OxiDNS will break DNS resolution for all LAN clients.')
+		: _('System DNS integration is enabled. Stopping OxiDNS will make LAN DNS resolution fail until OxiDNS is started again or system DNS integration is disabled.');
+
 	return new Promise(function(resolve) {
 		ui.showModal(_('Stop OxiDNS'), [
-			E('p', {}, _('System DNS integration is enabled. Stopping OxiDNS will make LAN DNS resolution fail until OxiDNS is started again or system DNS integration is disabled.')),
+			E('p', {}, message),
 			E('div', { 'class': 'right' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-neutral',
@@ -262,8 +276,9 @@ function handleServiceAction(action) {
 		return refreshStatus();
 	}
 
-	if (action === 'stop' && dnsIntegrationState.managed) {
-		return confirmStopWithDnsIntegration().then(function(confirmed) {
+	var stopRisk = dnsStopRisk(dnsIntegrationState);
+	if (action === 'stop' && stopRisk) {
+		return confirmStopWithDnsIntegration(stopRisk).then(function(confirmed) {
 			if (confirmed)
 				return performServiceAction(call, action);
 		});
@@ -618,14 +633,20 @@ function updateDnsIntegration() {
 /* Guarded so the status poll never stacks requests.
  * The timestamp only advances on success, so a stale card is visible. A forced
  * refresh ignores the guard: after enabling or disabling forwarding a request
- * that started earlier may still describe the previous state. */
+ * that started earlier may still describe the previous state. Such an older
+ * response must not overwrite the newer one, so only the latest request may
+ * apply its result. */
 function refreshDnsIntegration(force) {
 	if (dnsIntegrationInFlight && !force)
 		return dnsIntegrationInFlight;
 
+	var requestId = ++dnsIntegrationRequestId;
 	dnsIntegrationInFlight = L.resolveDefault(callDnsIntegrationStatus(), null).then(function(result) {
-		dnsIntegrationInFlight = null;
+		if (requestId === dnsIntegrationRequestId)
+			dnsIntegrationInFlight = null;
 		if (!result || typeof result !== 'object')
+			return;
+		if (requestId !== dnsIntegrationRequestId)
 			return;
 		dnsIntegrationState = result;
 		dnsIntegrationUpdatedAt = new Date();
@@ -742,16 +763,22 @@ function handleDnsIntegrationAction(action) {
 }
 
 /* A slow router can take longer than the poll interval to answer, and stacking
- * status requests keeps the backend busy in a loop. Only one may run at a time. */
+ * status requests keeps the backend busy in a loop. Only one may run at a time.
+ * Forced refreshes may overlap; the request counter keeps an older response
+ * from replacing newer state. */
 function refreshStatus(forceDns) {
 	if (statusRefreshInFlight && !forceDns)
 		return statusRefreshInFlight;
 
+	var requestId = ++statusRequestId;
 	statusRefreshInFlight = Promise.all([
 		L.resolveDefault(callStatus(), {}),
 		refreshDnsIntegration(forceDns)
 	]).then(function(results) {
-		statusRefreshInFlight = null;
+		if (requestId === statusRequestId)
+			statusRefreshInFlight = null;
+		if (requestId !== statusRequestId)
+			return;
 		statusState = results[0] || {};
 
 		var fields = {

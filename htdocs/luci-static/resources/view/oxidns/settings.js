@@ -102,6 +102,12 @@ var callCoreRemove = rpc.declare({
 	expect: {}
 });
 
+var callDnsStatus = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'dns_integration_status',
+	expect: {}
+});
+
 var coreState = {};
 var coreActionsKey = null;
 var serviceActionsKey = null;
@@ -660,15 +666,26 @@ function handleCoreWebuiInstall() {
 }
 
 function handleRemove() {
-	return new Promise(function(resolve) {
-		var configPath = coreState.config_path || '-';
-		var workingDir = coreState.working_dir || '-';
+	return L.resolveDefault(callDnsStatus(), {}).then(function(dnsStatus) {
+		return new Promise(function(resolve) {
+			var configPath = coreState.config_path || '-';
+			var workingDir = coreState.working_dir || '-';
+			var children = [
+				E('p', {}, _('Remove the OxiDNS core binary and Web UI files.')),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Configuration and working directory data are preserved unless selected below.'))
+			];
 
-		ui.showModal(_('Remove OxiDNS Core'), [
-			E('p', {}, _('Remove the OxiDNS core binary and Web UI files.')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Configuration and working directory data are preserved unless selected below.')),
-			E('div', { 'class': 'cbi-section' }, [
+			if (dnsStatus && dnsStatus.managed) {
+				children.push(E('p', { 'class': 'alert-message warning' },
+					_('Removing the core will disable system DNS integration and restore the previous dnsmasq settings.')));
+			}
+			else if (dnsStatus && dnsStatus.oxidns_configured_53) {
+				children.push(E('p', { 'class': 'alert-message warning' },
+					_('Removing the core leaves port 53 unanswered because dnsmasq DNS is disabled. Restore another DNS resolver on port 53 after removal.')));
+			}
+
+			children.push(E('div', { 'class': 'cbi-section' }, [
 				E('label', { 'class': 'cbi-value' }, [
 					E('input', {
 						'id': 'oxidns-remove-config',
@@ -687,8 +704,8 @@ function handleRemove() {
 					_('Delete working directory'),
 					E('div', { 'class': 'cbi-value-description' }, workingDir)
 				])
-			]),
-			E('div', { 'class': 'right' }, [
+			]));
+			children.push(E('div', { 'class': 'right' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) {
@@ -707,11 +724,16 @@ function handleRemove() {
 						ui.hideModal();
 						resolve(runCoreAction(_('Removing OxiDNS core...'), function() {
 							return callCoreRemove(removeConfig, removeWorkdir);
+						}, 300, function(result) {
+							if (result && result.warning)
+								ui.addNotification(null, E('p', {}, result.warning), 'warning');
 						}));
 					}
 				}, _('Confirm'))
-			])
-		]);
+			]));
+
+			ui.showModal(_('Remove OxiDNS Core'), children);
+		});
 	});
 }
 
